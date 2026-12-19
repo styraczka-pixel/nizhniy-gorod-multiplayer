@@ -180,6 +180,7 @@ function acceptJoin(client, data) {
   client.lastEvent = 0;
   client.lastMineSync = 0;
   client.lastResourcePickup = 0;
+  client.lastCasinoResult = 0;
   client.chatTimes = [];
   client.lastTransfer = 0;
   const spawnIndex = players.size;
@@ -352,6 +353,17 @@ function handleMessage(client, data) {
     const targetClient = [...clients].find(candidate => candidate.id === target.id);
     if (targetClient) safeSend(targetClient, { type: 'wallet', balance: target.balance });
     broadcast({ type: 'transfer_notice', fromId: sender.id, toId: target.id, from: sender.nick, to: target.nick, amount });
+    return;
+  }
+
+  if (data.type === 'casino_result') {
+    const player = players.get(client.id);
+    const result = data.result;
+    const now = Date.now();
+    if (!player || player.room !== 'casino' || !['win', 'lose'].includes(result)) return;
+    if (now - client.lastCasinoResult < 350) return;
+    client.lastCasinoResult = now;
+    broadcast({ type: 'casino_result', id: client.id, result });
     return;
   }
 
