@@ -12,6 +12,12 @@ const rooms = new Set(['hub', 'bar', 'shop', 'farm', 'mine', 'green', 'gem', 'fo
 const clients = new Set();
 const players = new Map();
 const MAX_FRAME = 8192;
+const MAX_WALLET = 1_000_000_000;
+const MAX_TRANSFER = 1_000_000;
+
+function walletAmount(value) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(MAX_WALLET, Math.floor(value))) : 0;
+}
 
 function safeSend(client, message) {
   if (client.closed || client.socket.destroyed) return;
@@ -80,10 +86,11 @@ function acceptJoin(client, data) {
   client.lastState = 0;
   client.lastEvent = 0;
   client.chatTimes = [];
+  client.lastTransfer = 0;
   const spawnIndex = players.size;
   const player = {
     id: client.id, nick, room: 'hub', x: 304 + ((spawnIndex % 9) - 4) * 24, y: 208 + Math.floor(spawnIndex / 9) * 24, floor: 1,
-    face: 1, walk: false, color: '#00f0ff'
+    face: 1, walk: false, color: '#00f0ff', balance: walletAmount(data.balance)
   };
   players.set(client.id, player);
   safeSend(client, {
@@ -91,6 +98,7 @@ function acceptJoin(client, data) {
     players: [...players.values()].filter(p => p.id !== client.id).map(playerView),
     self: playerView(player)
   });
+  safeSend(client, { type: 'wallet', balance: player.balance });
   broadcast({ type: 'player_join', player: playerView(player) }, client);
   broadcast({ type: 'presence', count: players.size });
   console.log(`+ ${nick} (${client.id}); online ${players.size}`);
@@ -139,6 +147,52 @@ function handleMessage(client, data) {
     return;
   }
 
+  // A client may report changes to its own offline/local game balance.
+  // Transfers themselves are still applied here atomically, never by a client to another player.
+  if (data.type === 'wallet_sync') {
+    const player = players.get(client.id);
+    if (!player) return;
+    player.balance = walletAmount(data.balance);
+    safeSend(client, { type: 'wallet', balance: player.balance });
+    return;
+  }
+
+  if (data.type === 'transfer') {
+    const now = Date.now();
+    const sender = players.get(client.id);
+    const targetId = typeof data.toId === 'string' ? data.toId.slice(0, 64) : '';
+    const target = players.get(targetId);
+    const amount = data.amount;
+    if (now - client.lastTransfer < 800) {
+      safeSend(client, { type: 'error', code: 'transfer_rate', message: 'Подожди немного перед следующим переводом.' });
+      return;
+    }
+    if (!target || target.id === client.id) {
+      safeSend(client, { type: 'error', code: 'transfer_target', message: 'Выбери другого игрока, который сейчас в сети.' });
+      return;
+    }
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_TRANSFER) {
+      safeSend(client, { type: 'error', code: 'transfer_amount', message: 'Можно перевести от 1 до 1 000 000¢ за раз.' });
+      return;
+    }
+    if (sender.balance < amount) {
+      safeSend(client, { type: 'error', code: 'transfer_funds', message: 'Не хватает денег для перевода.' });
+      return;
+    }
+    if (target.balance + amount > MAX_WALLET) {
+      safeSend(client, { type: 'error', code: 'transfer_limit', message: 'У игрока слишком большой баланс для такого перевода.' });
+      return;
+    }
+    client.lastTransfer = now;
+    sender.balance -= amount;
+    target.balance += amount;
+    safeSend(client, { type: 'wallet', balance: sender.balance });
+    const targetClient = [...clients].find(candidate => candidate.id === target.id);
+    if (targetClient) safeSend(targetClient, { type: 'wallet', balance: target.balance });
+    broadcast({ type: 'transfer_notice', fromId: sender.id, toId: target.id, from: sender.nick, to: target.nick, amount });
+    return;
+  }
+
   if (data.type === 'event') {
     const now = Date.now();
     const player = players.get(client.id);
@@ -152,9 +206,10 @@ function handleMessage(client, data) {
     if (!allowed) return;
     client.lastEvent = now;
     const place = room === 'mine' ? ` на этаже ${player.floor}` : '';
+    const amount = Number.isInteger(data.amount) ? Math.max(1, Math.min(20, data.amount)) : 1;
     const messages = {
-      mine: `${client.nick} добывает руду${place}.`,
-      pickup: `${client.nick} собрал ресурс на ферме.`,
+      mine: `${client.nick} копает шахту${place}${amount > 1 ? ` · разрушил блоков: ${amount}` : ''}.`,
+      pickup: `${client.nick} собрал ${data.resource === 'mush' ? 'грибы' : data.resource === 'vine' ? 'лозу' : 'ресурс'}${room === 'green' ? ' в оранжерее' : ' на ферме'}${amount > 1 ? ` ×${amount}` : ''}.`,
       casino: `${client.nick} играет в казино.`,
       travel: `${client.nick} переместился в ${room}.`
     };
