@@ -1,0 +1,275 @@
+'use strict';
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+const HTML = path.join(__dirname, 'index.html');
+const rooms = new Set(['hub', 'bar', 'shop', 'farm', 'mine', 'green', 'gem', 'forge', 'sky', 'casino', 'omega']);
+const clients = new Set();
+const players = new Map();
+const MAX_FRAME = 8192;
+
+function safeSend(client, message) {
+  if (client.closed || client.socket.destroyed) return;
+  if (client.socket.writableLength > 1024 * 1024) return client.socket.destroy();
+  const body = Buffer.from(JSON.stringify(message));
+  let header;
+  if (body.length < 126) header = Buffer.from([0x81, body.length]);
+  else if (body.length <= 65535) {
+    header = Buffer.alloc(4);
+    header[0] = 0x81; header[1] = 126; header.writeUInt16BE(body.length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(body.length), 2);
+  }
+  client.socket.write(Buffer.concat([header, body]));
+}
+
+function broadcast(message, except = null) {
+  for (const client of clients) if (client !== except && client.joined) safeSend(client, message);
+}
+
+function playerView(player) {
+  return {
+    id: player.id, nick: player.nick, room: player.room, x: player.x, y: player.y,
+    floor: player.floor, face: player.face, walk: player.walk, color: player.color
+  };
+}
+
+function closeSocket(client, code = 1000, reason = '') {
+  if (client.closed) return;
+  const message = Buffer.alloc(2 + Buffer.byteLength(reason));
+  message.writeUInt16BE(code, 0);
+  message.write(reason, 2);
+  const head = message.length < 126 ? Buffer.from([0x88, 0x80 | message.length]) : Buffer.from([0x88, 0x80 | 126, message.length >> 8, message.length & 255]);
+  const mask = crypto.randomBytes(4);
+  const encoded = Buffer.from(message);
+  for (let i = 0; i < encoded.length; i++) encoded[i] ^= mask[i & 3];
+  client.socket.write(Buffer.concat([head, mask, encoded]), () => client.socket.end());
+  client.closed = true;
+}
+
+function removeClient(client) {
+  if (client.removed) return;
+  client.removed = true;
+  clients.delete(client);
+  if (client.joined) {
+    players.delete(client.id);
+    broadcast({ type: 'player_leave', id: client.id, nick: client.nick });
+    broadcast({ type: 'presence', count: players.size });
+    console.log(`− ${client.nick} (${client.id}); online ${players.size}`);
+  }
+}
+
+function acceptJoin(client, data) {
+  if (client.joined) return;
+  const nick = typeof data.nick === 'string'
+    ? data.nick.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16)
+    : '';
+  if (!nick) {
+    safeSend(client, { type: 'error', code: 'join', message: 'Введи никнейм длиной от 1 до 16 символов.' });
+    return closeSocket(client, 1008, 'Nickname required');
+  }
+  client.id = crypto.randomUUID();
+  client.nick = nick;
+  client.joined = true;
+  client.lastState = 0;
+  client.lastEvent = 0;
+  client.chatTimes = [];
+  const spawnIndex = players.size;
+  const player = {
+    id: client.id, nick, room: 'hub', x: 304 + ((spawnIndex % 9) - 4) * 24, y: 208 + Math.floor(spawnIndex / 9) * 24, floor: 1,
+    face: 1, walk: false, color: '#00f0ff'
+  };
+  players.set(client.id, player);
+  safeSend(client, {
+    type: 'welcome', id: client.id,
+    players: [...players.values()].filter(p => p.id !== client.id).map(playerView),
+    self: playerView(player)
+  });
+  broadcast({ type: 'player_join', player: playerView(player) }, client);
+  broadcast({ type: 'presence', count: players.size });
+  console.log(`+ ${nick} (${client.id}); online ${players.size}`);
+}
+
+function handleMessage(client, data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+  if (!client.joined) {
+    if (data.type === 'join') acceptJoin(client, data);
+    return;
+  }
+
+  if (data.type === 'state') {
+    const now = Date.now();
+    if (now - client.lastState < 45) return;
+    if (typeof data.room !== 'string' || !rooms.has(data.room)) return;
+    if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
+    const player = players.get(client.id);
+    if (!player) return;
+    client.lastState = now;
+    player.room = data.room;
+    player.x = Math.max(0, Math.min(640, data.x));
+    player.y = Math.max(0, Math.min(416, data.y));
+    player.floor = Number.isInteger(data.floor) ? Math.max(1, Math.min(100000, data.floor)) : 1;
+    player.face = data.face < 0 ? -1 : 1;
+    player.walk = data.walk === true;
+    player.color = typeof data.color === 'string' && /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : '#00f0ff';
+    broadcast({ type: 'player_state', player: playerView(player) }, client);
+    return;
+  }
+
+  if (data.type === 'chat') {
+    const now = Date.now();
+    client.chatTimes = client.chatTimes.filter(time => now - time < 5000);
+    if (client.chatTimes.length >= 4 || (client.lastChat && now - client.lastChat < 750)) {
+      safeSend(client, { type: 'error', code: 'chat_rate', message: 'Подожди немного перед следующим сообщением.' });
+      return;
+    }
+    const text = typeof data.text === 'string'
+      ? data.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 280)
+      : '';
+    if (!text) return;
+    client.lastChat = now;
+    client.chatTimes.push(now);
+    broadcast({ type: 'chat', id: client.id, nick: client.nick, text });
+    return;
+  }
+
+  if (data.type === 'event') {
+    const now = Date.now();
+    const player = players.get(client.id);
+    if (!player || now - client.lastEvent < 900) return;
+    const action = data.action;
+    const room = player.room;
+    const allowed = action === 'travel'
+      || (action === 'mine' && room === 'mine')
+      || (action === 'pickup' && (room === 'farm' || room === 'green'))
+      || (action === 'casino' && room === 'casino');
+    if (!allowed) return;
+    client.lastEvent = now;
+    const place = room === 'mine' ? ` на этаже ${player.floor}` : '';
+    const messages = {
+      mine: `${client.nick} добывает руду${place}.`,
+      pickup: `${client.nick} собрал ресурс на ферме.`,
+      casino: `${client.nick} играет в казино.`,
+      travel: `${client.nick} переместился в ${room}.`
+    };
+    broadcast({ type: 'event', action, nick: client.nick, text: messages[action] });
+  }
+}
+
+function parseFrames(client) {
+  while (!client.closed && client.buffer.length >= 2) {
+    const first = client.buffer[0];
+    const second = client.buffer[1];
+    const fin = (first & 0x80) !== 0;
+    const opcode = first & 0x0f;
+    const masked = (second & 0x80) !== 0;
+    let length = second & 0x7f;
+    let offset = 2;
+    if ((first & 0x70) !== 0 || !masked) return closeSocket(client, 1002, 'Invalid frame');
+    if (length === 126) {
+      if (client.buffer.length < 4) return;
+      length = client.buffer.readUInt16BE(2); offset = 4;
+    } else if (length === 127) {
+      if (client.buffer.length < 10) return;
+      const bigLength = client.buffer.readBigUInt64BE(2);
+      if (bigLength > BigInt(MAX_FRAME)) return closeSocket(client, 1009, 'Frame too large');
+      length = Number(bigLength); offset = 10;
+    }
+    if (length > MAX_FRAME) return closeSocket(client, 1009, 'Frame too large');
+    const isControl = opcode >= 8;
+    if (isControl && (!fin || length > 125)) return closeSocket(client, 1002, 'Invalid control frame');
+    if (client.buffer.length < offset + 4 + length) return;
+    const mask = client.buffer.subarray(offset, offset + 4);
+    const payload = Buffer.from(client.buffer.subarray(offset + 4, offset + 4 + length));
+    for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+    client.buffer = client.buffer.subarray(offset + 4 + length);
+
+    if (opcode === 8) { closeSocket(client); return; }
+    if (opcode === 9) {
+      const head = payload.length < 126 ? Buffer.from([0x8a, payload.length]) : Buffer.from([0x8a, 126, payload.length >> 8, payload.length & 255]);
+      client.socket.write(Buffer.concat([head, payload]));
+      continue;
+    }
+    if (opcode === 10) continue;
+    if (opcode !== 1 || !fin) return closeSocket(client, 1003, 'Text frames only');
+    try { handleMessage(client, JSON.parse(payload.toString('utf8'))); }
+    catch { safeSend(client, { type: 'error', code: 'bad_message', message: 'Не удалось прочитать сообщение.' }); }
+  }
+}
+
+const server = http.createServer((request, response) => {
+  const pathname = new URL(request.url, 'http://localhost').pathname;
+  if (request.method === 'GET' && pathname === '/health') {
+    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    return response.end(JSON.stringify({ ok: true, online: players.size }));
+  }
+  if (request.method !== 'GET' || (pathname !== '/' && pathname !== '/index.html')) {
+    response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    return response.end('Not found');
+  }
+  fs.readFile(HTML, (error, content) => {
+    if (error) {
+      response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+      return response.end('Game file could not be read');
+    }
+    response.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'same-origin'
+    });
+    response.end(content);
+  });
+});
+
+server.on('upgrade', (request, socket, head) => {
+  const key = request.headers['sec-websocket-key'];
+  const valid = request.method === 'GET'
+    && new URL(request.url, 'http://localhost').pathname === '/ws'
+    && request.headers.upgrade?.toLowerCase() === 'websocket'
+    && request.headers['sec-websocket-version'] === '13'
+    && typeof key === 'string';
+  if (!valid) { socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); return socket.destroy(); }
+  const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write([
+    'HTTP/1.1 101 Switching Protocols',
+    'Upgrade: websocket',
+    'Connection: Upgrade',
+    `Sec-WebSocket-Accept: ${accept}`,
+    '\r\n'
+  ].join('\r\n'));
+  socket.setNoDelay(true);
+  const client = { socket, buffer: Buffer.alloc(0), joined: false, closed: false, removed: false };
+  clients.add(client);
+  socket.on('data', chunk => {
+    client.buffer = Buffer.concat([client.buffer, chunk]);
+    if (client.buffer.length > MAX_FRAME + 14) return closeSocket(client, 1009, 'Frame too large');
+    parseFrames(client);
+  });
+  socket.on('error', () => removeClient(client));
+  socket.on('close', () => removeClient(client));
+  socket.on('end', () => removeClient(client));
+  if (head.length) {
+    client.buffer = Buffer.from(head);
+    parseFrames(client);
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Нижний город: http://localhost:${PORT}`);
+  console.log(`WebSocket: ws://localhost:${PORT}/ws`);
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    for (const client of clients) closeSocket(client, 1001, 'Server shutting down');
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref();
+  });
+}
