@@ -16,6 +16,28 @@ const MAX_WALLET = 1_000_000_000;
 const MAX_TRANSFER = 1_000_000;
 const MAX_MINE_FLOORS = 2000;
 const mineBreaks = new Map();
+const RESOURCE_LAYOUT = {
+  farm: {
+    mush: [[3, 3], [5, 3], [7, 3], [9, 3], [11, 3], [13, 3]],
+    vine: [[3, 6], [5, 6], [7, 6], [9, 6], [11, 6]]
+  },
+  green: {
+    mush: [[3, 3], [5, 3], [7, 3], [9, 3], [11, 3], [13, 3], [15, 3], [3, 9], [5, 9], [7, 9], [9, 9], [11, 9], [13, 9], [15, 9]],
+    vine: [[3, 6], [5, 6], [7, 6], [9, 6], [11, 6], [13, 6]]
+  }
+};
+const RESOURCE_NODES = new Map();
+const resourceCooldowns = new Map();
+
+for (const [room, resources] of Object.entries(RESOURCE_LAYOUT)) {
+  for (const [resource, cells] of Object.entries(resources)) {
+    for (const [x, y] of cells) {
+      RESOURCE_NODES.set(`${room}:${resource}:${x}:${y}`, {
+        room, resource, respawnMs: resource === 'mush' ? 12000 : 25000
+      });
+    }
+  }
+}
 
 function walletAmount(value) {
   return Number.isFinite(value) ? Math.max(0, Math.min(MAX_WALLET, Math.floor(value))) : 0;
@@ -62,6 +84,33 @@ function rememberMineBreak(floor, key) {
   }
   cells.add(key);
 }
+
+function markResourceReady(nodeId) {
+  if (!resourceCooldowns.delete(nodeId)) return;
+  const node = RESOURCE_NODES.get(nodeId);
+  if (node) broadcast({ type: 'resource_ready', room: node.room, nodeId });
+}
+
+function resourceSnapshot(room) {
+  const now = Date.now();
+  const nodes = [];
+  for (const [nodeId, readyAt] of resourceCooldowns) {
+    if (readyAt <= now) {
+      markResourceReady(nodeId);
+      continue;
+    }
+    if (RESOURCE_NODES.get(nodeId)?.room === room) nodes.push({ nodeId, readyAt });
+  }
+  return nodes;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [nodeId, readyAt] of resourceCooldowns) {
+    if (readyAt > now) continue;
+    markResourceReady(nodeId);
+  }
+}, 250).unref();
 
 function safeSend(client, message) {
   if (client.closed || client.socket.destroyed) return;
@@ -130,6 +179,7 @@ function acceptJoin(client, data) {
   client.lastState = 0;
   client.lastEvent = 0;
   client.lastMineSync = 0;
+  client.lastResourcePickup = 0;
   client.chatTimes = [];
   client.lastTransfer = 0;
   const spawnIndex = players.size;
@@ -177,6 +227,9 @@ function handleMessage(client, data) {
     if (player.room === 'mine' && (previousRoom !== 'mine' || previousFloor !== player.floor)) {
       safeSend(client, { type: 'mine_snapshot', floor: player.floor, cells: mineSnapshot(player.floor) });
     }
+    if (['farm', 'green'].includes(player.room) && previousRoom !== player.room) {
+      safeSend(client, { type: 'resource_snapshot', room: player.room, nodes: resourceSnapshot(player.room) });
+    }
     return;
   }
 
@@ -198,6 +251,44 @@ function handleMessage(client, data) {
       accepted.push({ x: cell.x, y: cell.y });
     }
     if (accepted.length) broadcast({ type: 'mine_change', floor: player.floor, cells: accepted, byId: client.id });
+    return;
+  }
+
+  if (data.type === 'resource_pickup') {
+    const player = players.get(client.id);
+    const now = Date.now();
+    const nodeId = typeof data.nodeId === 'string' ? data.nodeId.slice(0, 64) : '';
+    const node = RESOURCE_NODES.get(nodeId);
+    if (!player || !node || player.room !== node.room) {
+      safeSend(client, { type: 'resource_denied', nodeId, message: 'Этот ресурс уже недоступен.' });
+      return;
+    }
+    if (now - client.lastResourcePickup < 100) {
+      safeSend(client, { type: 'resource_denied', nodeId, message: 'Подожди мгновение перед сбором.' });
+      return;
+    }
+    client.lastResourcePickup = now;
+    const readyAt = resourceCooldowns.get(nodeId) || 0;
+    if (readyAt > now) {
+      safeSend(client, { type: 'resource_denied', nodeId, message: 'Этот ресурс уже собрали. Он скоро вырастет снова.' });
+      return;
+    }
+    if (readyAt) markResourceReady(nodeId);
+    resourceCooldowns.set(nodeId, now + node.respawnMs);
+    const amount = node.room === 'green' ? 2 : 1;
+    broadcast({
+      type: 'resource_taken', room: node.room, nodeId, resource: node.resource,
+      actorId: client.id, nick: client.nick, amount, readyAt: now + node.respawnMs
+    });
+    if (now - client.lastEvent >= 900) {
+      client.lastEvent = now;
+      const itemName = node.resource === 'mush' ? 'грибы' : 'лозу';
+      const place = node.room === 'green' ? 'в оранжерее' : 'на ферме';
+      broadcast({
+        type: 'event', action: 'pickup', nick: client.nick,
+        text: `${client.nick} собрал ${itemName} ${place}${amount > 1 ? ` ×${amount}` : ''}.`
+      });
+    }
     return;
   }
 
