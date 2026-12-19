@@ -14,9 +14,53 @@ const players = new Map();
 const MAX_FRAME = 8192;
 const MAX_WALLET = 1_000_000_000;
 const MAX_TRANSFER = 1_000_000;
+const MAX_MINE_FLOORS = 2000;
+const mineBreaks = new Map();
 
 function walletAmount(value) {
   return Number.isFinite(value) ? Math.max(0, Math.min(MAX_WALLET, Math.floor(value))) : 0;
+}
+
+function mineRandom(floor) {
+  let state = (floor >>> 0) ^ 0x9e3779b9;
+  return () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) / 4294967296;
+  };
+}
+
+function mineBaseCells(floor) {
+  const random = mineRandom(floor);
+  const cells = new Set();
+  for (let y = 1; y < 12; y++) {
+    for (let x = 1; x < 19; x++) {
+      if (y < 3 || random() < 0.06) continue;
+      cells.add(`${x},${y}`);
+    }
+  }
+  const ladderY = 6 + (random() * 5 | 0);
+  const ladderX = 2 + (random() * 16 | 0);
+  cells.delete(`${ladderX},${ladderY}`);
+  return cells;
+}
+
+function mineSnapshot(floor) {
+  return [...(mineBreaks.get(floor) || [])].map(key => {
+    const [x, y] = key.split(',').map(Number);
+    return { x, y };
+  });
+}
+
+function rememberMineBreak(floor, key) {
+  let cells = mineBreaks.get(floor);
+  if (!cells) {
+    cells = new Set();
+    mineBreaks.set(floor, cells);
+    while (mineBreaks.size > MAX_MINE_FLOORS) mineBreaks.delete(mineBreaks.keys().next().value);
+  }
+  cells.add(key);
 }
 
 function safeSend(client, message) {
@@ -85,6 +129,7 @@ function acceptJoin(client, data) {
   client.joined = true;
   client.lastState = 0;
   client.lastEvent = 0;
+  client.lastMineSync = 0;
   client.chatTimes = [];
   client.lastTransfer = 0;
   const spawnIndex = players.size;
@@ -118,6 +163,8 @@ function handleMessage(client, data) {
     if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
     const player = players.get(client.id);
     if (!player) return;
+    const previousRoom = player.room;
+    const previousFloor = player.floor;
     client.lastState = now;
     player.room = data.room;
     player.x = Math.max(0, Math.min(640, data.x));
@@ -127,6 +174,30 @@ function handleMessage(client, data) {
     player.walk = data.walk === true;
     player.color = typeof data.color === 'string' && /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : '#00f0ff';
     broadcast({ type: 'player_state', player: playerView(player) }, client);
+    if (player.room === 'mine' && (previousRoom !== 'mine' || previousFloor !== player.floor)) {
+      safeSend(client, { type: 'mine_snapshot', floor: player.floor, cells: mineSnapshot(player.floor) });
+    }
+    return;
+  }
+
+  if (data.type === 'mine_break') {
+    const player = players.get(client.id);
+    const now = Date.now();
+    if (!player || player.room !== 'mine' || !Array.isArray(data.cells) || now - client.lastMineSync < 80) return;
+    client.lastMineSync = now;
+    const baseCells = mineBaseCells(player.floor);
+    const broken = mineBreaks.get(player.floor) || new Set();
+    const accepted = [];
+    for (const cell of data.cells.slice(0, 20)) {
+      if (!cell || !Number.isInteger(cell.x) || !Number.isInteger(cell.y)) continue;
+      if (cell.x < 1 || cell.x > 18 || cell.y < 1 || cell.y > 11) continue;
+      const key = `${cell.x},${cell.y}`;
+      if (!baseCells.has(key) || broken.has(key)) continue;
+      broken.add(key);
+      rememberMineBreak(player.floor, key);
+      accepted.push({ x: cell.x, y: cell.y });
+    }
+    if (accepted.length) broadcast({ type: 'mine_change', floor: player.floor, cells: accepted, byId: client.id });
     return;
   }
 
