@@ -8,6 +8,8 @@ const crypto = require('node:crypto');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const HTML = path.join(__dirname, 'index.html');
+const DUEL_PREFIX = '/shadow-duel';
+let duel;
 const rooms = new Set(['hub', 'bar', 'shop', 'farm', 'mine', 'green', 'gem', 'forge', 'sky', 'casino', 'omega']);
 const clients = new Set();
 const players = new Map();
@@ -433,7 +435,15 @@ function parseFrames(client) {
 }
 
 const server = http.createServer((request, response) => {
-  const pathname = new URL(request.url, 'http://localhost').pathname;
+  const pathname = request.url.split('?', 1)[0];
+  if (pathname === DUEL_PREFIX) {
+    response.writeHead(308, { location: DUEL_PREFIX + '/' + request.url.slice(pathname.length) });
+    return response.end();
+  }
+  if (pathname.startsWith(DUEL_PREFIX + '/')) {
+    request.url = request.url.slice(DUEL_PREFIX.length);
+    return duel.handleRequest(request, response);
+  }
   if (request.method === 'GET' && pathname === '/health') {
     response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     return response.end(JSON.stringify({ ok: true, online: players.size }));
@@ -458,9 +468,13 @@ const server = http.createServer((request, response) => {
 });
 
 server.on('upgrade', (request, socket, head) => {
+  if (request.url === DUEL_PREFIX + '/ws') {
+    request.url = '/ws';
+    return duel.handleUpgrade(request, socket, head);
+  }
   const key = request.headers['sec-websocket-key'];
   const valid = request.method === 'GET'
-    && new URL(request.url, 'http://localhost').pathname === '/ws'
+    && request.url.split('?', 1)[0] === '/ws'
     && request.headers.upgrade?.toLowerCase() === 'websocket'
     && request.headers['sec-websocket-version'] === '13'
     && typeof key === 'string';
@@ -490,15 +504,28 @@ server.on('upgrade', (request, socket, head) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Нижний город: http://localhost:${PORT}`);
-  console.log(`WebSocket: ws://localhost:${PORT}/ws`);
+async function start() {
+  const { createDuelServer } = await import('./shadow-duel/server.js');
+  duel = await createDuelServer();
+  server.listen(PORT, HOST, () => {
+    duel.startSimulation();
+    console.log(`Нижний город: http://localhost:${PORT}`);
+    console.log(`SHADOW DUEL: http://localhost:${PORT}${DUEL_PREFIX}/`);
+  });
+}
+
+start().catch(error => {
+  console.error('Game server startup failed', error);
+  process.exitCode = 1;
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     for (const client of clients) closeSocket(client, 1001, 'Server shutting down');
-    server.close(() => process.exit(0));
+    Promise.all([
+      duel?.close(),
+      new Promise(resolve => server.close(resolve))
+    ]).then(() => process.exit(0));
     setTimeout(() => process.exit(0), 1500).unref();
   });
 }
