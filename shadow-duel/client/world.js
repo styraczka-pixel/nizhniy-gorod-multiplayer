@@ -4,7 +4,7 @@
  * are local, originally baked from the included assets/world/generate.py.
  */
 import * as T from 'three';
-import {DOORS,HALL,MENU_VIEW,indoorAt} from '../shared/world-layout.js';
+import {DOORS,HALL,MENU_VIEW,indoorAt,materialAt} from '../shared/world-layout.js';
 import {Kit,random} from '../assets/world/mesh.js';
 import {makeMaterials} from '../assets/world/materials.js';
 import {architecture} from '../assets/world/architecture.js';
@@ -58,7 +58,7 @@ export function createWorld(scene,options={}){
  }
  const rng=random(247);const nDust=128,dp=new Float32Array(nDust*3),phase=new Float32Array(nDust);const cDust=new Float32Array(nDust*3);
  for(let j=0;j<nDust;j++){let i=j*3;dp[i]=rng()*33-16.5;dp[i+1]=.9+rng()*6.65;dp[i+2]=rng()*25-12.5;phase[j]=rng()*6.28;cDust[i]=.87;cDust[i+1]=.83;cDust[i+2]=.67;}
- const dustGeo=new T.BufferGeometry();dustGeo.setAttribute('position',new T.BufferAttribute(dp,3));dustGeo.setAttribute('aPhase',new T.BufferAttribute(phase,1));dustGeo.setAttribute('color',new T.BufferAttribute(cDust,3));dustGeo.computeBoundingSphere();
+ const dustGeo=new T.BufferGeometry();dustGeo.setAttribute('position',new T.BufferAttribute(dp,3));dustGeo.setAttribute('aPhase',new T.BufferAttribute(phase,1));dustGeo.setAttribute('color',new T.BufferAttribute(cDust,3));dustGeo.computeBoundingSphere();dustGeo.boundingSphere.radius+=.72;
  const dustMat=new T.ShaderMaterial({transparent:true,depthWrite:false,vertexColors:true,uniforms:{clock:kitmat.time,amount:{value:.42}},
   vertexShader:'attribute float aPhase;uniform float clock;varying vec3 vColor;varying float vGlow;void main(){vec3 p=position;p.x+=sin(clock*.18+aPhase)*.57;p.y+=sin(clock*.22+aPhase*2.)*.23;p.z+=cos(clock*.1+aPhase*.7)*.34;vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(7.0/max(2.,-mv.z),.9,2.1);vColor=color;vGlow=.47+.50*max(0.,sin(aPhase+.11*clock));}',
   fragmentShader:'varying vec3 vColor;varying float vGlow;uniform float amount;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(vColor,(1.-d)*vGlow*amount);}'});
@@ -105,6 +105,6 @@ export function createWorld(scene,options={}){
   const geos=new Set();group.traverse(o=>{if(o.geometry)geos.add(o.geometry)});for(const g of geos)g.dispose();shaftMat.dispose();dustMat.dispose();sun.shadow.map?.dispose();
   scene.background=previous.background;scene.environment=previous.environment;scene.fog=previous.fog;scene.backgroundIntensity=previous.backgroundIntensity;scene.environmentIntensity=previous.environmentIntensity;
  }
- return {group,update,setDoor,applySettings,ready,dispose,materials,menu:MENU_VIEW,getExposureAt:expose,assetWarnings:kitmat.warnings,
+ return {group,update,setDoor,applySettings,ready,dispose,materials,menu:MENU_VIEW,getExposureAt:expose,surfaceAt:(x,y,z)=>materialAt(x,z,y),assetWarnings:kitmat.warnings,
   stats:{triangles,drawBatches:staticMeshes.length,doors:doors.size,area:80,footprint:[44,30]},hull:HALL};
 }

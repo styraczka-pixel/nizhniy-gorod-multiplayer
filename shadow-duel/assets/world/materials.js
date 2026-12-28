@@ -1,11 +1,49 @@
 import * as T from 'three';
 const root=new URL('./',import.meta.url);
+// Procedural emergency images. A failed decorative WebP does not silently
+// turn a grass screen into a solid opaque rectangle or a concrete wall into
+// a missing-texture black surface. All data are original, local and deterministic.
+const fallbackPalette={concrete:[139,140,132],floor:[119,121,112],brick:[131,99,77],rust:[118,74,46],paint:[85,104,97],sheet:[104,109,99],wood:[132,116,88],earth:[91,88,61],asphalt:[93,97,89],tread:[90,91,74],bark:[94,91,75],sky:[178,185,174]};
+function emergencyImage(name){
+ const key=name.replace(/\.webp$/,''),N=64,data=new Uint8Array(N*N*4),seed=[...key].reduce((a,c)=>(Math.imul(a,31)+c.charCodeAt(0))>>>0,7823);
+ const noise=(x,y,j=0)=>((Math.imul((x+1)*1597334677^((y+1)*3812015801),((seed+j*1717)|1))>>>17)&255)/255;
+ const foil=key==='grass-fan'||key==='leaf-spray'||key==='crown',decal=/^(leak|moss|rust-drip|contact|oil|wet-rim|wall-tag|mark0[47])$/.test(key);
+ const normal=key.endsWith('-n'),rough=key.endsWith('-r'),fence=key==='fence';
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){
+  const k=(j*N+i)*4,u=(i+.5)/N,v=(j+.5)/N,g=noise(i,j),b=fallbackPalette[key]||[112,120,105];let color=b.map(c=>Math.round(c+(g-.50)*22)),alpha=255;
+  if(normal)color=[128,128,255];else if(rough)color=[219,219,219];
+  else if(fence){alpha=((i+j)%16<=1||(i-j+N)%16<=1)?255:0;color=[96,101,83];}
+  else if(decal){alpha=0;}
+  else if(foil){
+   color=[82+Math.round(g*48),89+Math.round(g*35),47+Math.round(g*21)];alpha=0;
+   if(key==='grass-fan'){
+    for(let n=0;n<29;n++){const base=.18+noise(n,15)*.64,h=.37+noise(n,25)*.60,lean=(noise(n,46)-.5)*.49;
+     if(v<h&&Math.abs(u-(base+lean*(v/h)**1.37))<(.016*(1-v/h)+.002))alpha=255;}
+   }else if(key==='leaf-spray'){
+    // Preserve the clear twig-level silhouette even when source leaf art fails.
+    if(v>.25&&v<.87&&((u-.5)/.43)**2+((v-.59)/.32)**2<1&&g>.31)alpha=255;
+    for(const n of [-3,-2,-1,0,1,2,3])if(v<.64&&Math.abs(u-(.5+n*.085*v/.64))<.010){alpha=255;color=[83,76,51];}
+   }else{
+    if(((u-.5)/.47)**2+((v-.50)/.46)**2<1&&g>.20)alpha=255;
+   }
+  }else if(key==='brick'){
+   const v0=j%8,u0=(i+(Math.floor(j/8)%2)*8)%16;if(v0<1||u0<1)color=[136,132,119];
+  }
+  data[k]=Math.max(0,Math.min(255,color[0]));data[k+1]=Math.max(0,Math.min(255,color[1]));data[k+2]=Math.max(0,Math.min(255,color[2]));data[k+3]=alpha;
+ }
+ return {data,width:N,height:N};
+}
+function installEmergency(texture,name){
+ if(!texture)return;
+ texture.image=emergencyImage(name);texture.isDataTexture=true;
+ texture.flipY=false;texture.unpackAlignment=1;texture.needsUpdate=true;
+}
 export function makeMaterials(options={}){
  const textures=[],materials={},pending=[],warnings=[],byName=new Map(),normalPairs=[],roughPairs=[],time={value:0},wind={value:1};
  const hasDOM=typeof document!=='undefined'&&typeof Image!=='undefined';const loader=hasDOM?new T.TextureLoader():null;
  function tex(name,col=true,repeat=true){
   if(byName.has(name))return byName.get(name);if(!loader)return null;
-  let ok;pending.push(new Promise(r=>ok=r));const t=loader.load(new URL(name,root).href,tt=>ok(tt),undefined,()=>{warnings.push(name);ok(null)});
+  let ok;pending.push(new Promise(r=>ok=r));const t=loader.load(new URL(name,root).href,tt=>ok(tt),undefined,()=>{warnings.push(name);installEmergency(t,name);ok(null)});
   t.wrapS=t.wrapT=repeat?T.RepeatWrapping:T.ClampToEdgeWrapping;t.colorSpace=col?T.SRGBColorSpace:T.NoColorSpace;t.anisotropy=Math.min(8,options.anisotropy||4);
   textures.push(t);byName.set(name,t);return t;
  }

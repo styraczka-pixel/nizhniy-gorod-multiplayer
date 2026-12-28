@@ -12,7 +12,7 @@ export const MENU_VIEW = Object.freeze({
   avatar:[21.1,0,26.8],avatarYaw:.72,
   overview:[37,18,35],overviewTarget:[0,4.0,-1.0]
 });
-export const SOLIDS=[], SURFACES=[], WALL_BAYS=[], PROPS=[], STAIRS=[], DOORS=[], FOLIAGE_PATCHES=[];
+export const SOLIDS=[], SURFACES=[], WALL_BAYS=[], WINDOW_FRAMES=[], PROPS=[], STAIRS=[], DOORS=[], FOLIAGE_PATCHES=[];
 const EPS=.001;
 function box(id,x0,x1,y0,y1,z0,z1,mat='concrete',kind='structure',sup=false,render=true) {
   const b={id,minX:x0,maxX:x1,minY:y0,maxY:y1,minZ:z0,maxZ:z1,mat,kind,render}; SOLIDS.push(b);
@@ -61,6 +61,27 @@ const faces=[
  ['W','z',-22,[-15,-9,-3,3,9,15],['window','panel','service','window','window']],
  ['E','z',22,[-15,-9,-3,3.9,9.3,15],['window','window','breach','panel','window']]
 ];
+// Shared window-frame dimensions keep narrow rendered steel stiles and cross
+// members in sync with game-world collision. Glass fragments are decor.
+export function windowFrameSpec(bay){
+ const {axis,k,a,b,face}=bay,dx=axis==='x',dir=face==='S'||face==='E'?1:-1;
+ const sy=(dx?2.08:2.36)+.18,ey=7.76,nx=5,ny=3,lo=a+.32,hi=b-.32,wi=hi-lo,dv=(ey-sy)/ny,du=wi/nx;
+ const pieces=[];
+ function part(type,u,y,v,w,h,d,mat,tint){
+  const pos=dx?[u,y,k+dir*v]:[k+dir*v,y,u];
+  const size=dx?[w,h,d]:[d,h,w];
+  pieces.push({id:bay.id+'-frame-'+type,pos,size,mat,tint});
+ }
+ part('sill', (a+b)/2,sy+.06,.03,wi,.15,.28,'steel',.92);
+ part('head', (a+b)/2,ey-.06,.04,wi,.17,.27,'iron',.88);
+ for(let j=0;j<=nx;j++)part('stile-'+j,lo+j*du,(ey+sy)/2,.035,j===0||j===nx?.15:.074,ey-sy,.15,'paint',.76);
+ for(let j=1;j<ny;j++)part('cross-'+j,(a+b)/2,sy+j*dv,.03,wi,.09,.13,'paint',.78);
+ return {sy,ey,nx,ny,lo,hi,wi,dv,du,pieces};
+}
+export function aabbOfPiece(p,kind='windowFrame') {
+ const [x,y,z]=p.pos,[w,h,d]=p.size;
+ return {id:p.id,minX:x-w*.5,maxX:x+w*.5,minY:y-h*.5,maxY:y+h*.5,minZ:z-d*.5,maxZ:z+d*.5,mat:p.mat,kind,render:false};
+}
 function faceBox(id,axis,k,a,b,y0,y1,t,mat,kind,support=false) {
  if(b-a<.025||y1-y0<.025)return;
  return axis==='x'?box(id,a,b,y0,y1,k-t/2,k+t/2,mat,kind,support):box(id,k-t/2,k+t/2,y0,y1,a,b,mat,kind,support);
@@ -84,6 +105,9 @@ for(const [face,axis,k,cuts,types] of faces){
    faceBox(id+'-plinth',axis,k,a,b,0,sill,.43,'brick','wall',true);
    faceBox(id+'-sill',axis,k,a+.13,b-.13,sill,sill+.16,.55,'concrete','sill',true);
    faceBox(id+'-head',axis,k,a,b,7.80,8.4,.39,'brick','wall');
+   const frame=windowFrameSpec(WALL_BAYS.at(-1));WINDOW_FRAMES.push(...frame.pieces);
+   for(const p of frame.pieces)SOLIDS.push(aabbOfPiece(p));
+
   }
   faceBox(id+'-crown',axis,k,a,b,8.35,8.88,.62,'concrete','beam');
  }
@@ -141,12 +165,44 @@ for(const [x,z,r,h] of [
  [-16.8,17.4,2.2,.77],[19.1,17.2,2.25,.78],[19.3,-16.5,2.4,.7],[-18.8,-16.8,2.25,.67],[22.75,11.6,1.7,.79],
  [-20.25,3.1,1.47,.65],[-1.95,-6.8,1.14,.47],[14.7,3.6,1.45,.64],[-10.6,12.9,1.27,.53],
  ]) FOLIAGE_PATCHES.push({x,z,r,h});
-// Waist-high rail silhouettes: geometry and the continuous thin collision stay
-// equal on all presets. Open spans correspond to actual doors/bridge/stair entries.
-export const RAILS=[];
+// Rail geometry and collision are shared at every quality level. Open spans
+// and spaces between actual members remain genuine openings.
+export const RAILS=[], RAIL_MEMBERS=[];
+function vMix(a,b,x){return a.map((v,i)=>v+(b[i]-v)*x);}
+export function railMemberSpec(id,p,q,down=.90,paint=true){
+ const out=[],length=Math.hypot(...q.map((v,i)=>v-p[i])),n=Math.max(1,Math.ceil(length/2.0));
+ const add=(name,a,b,r0,r1,mat)=>out.push({id:id+'-'+name,a,b,r0,r1,mat,type:'cyl'});
+ add('head',p,q,.055,.055,paint?'ochre':'steel');
+ for(let i=0;i<=n;i++){const v=vMix(p,q,i/n),u=[v[0],v[1]-down,v[2]];add('post-'+i,u,v,.041,.045,'iron');
+  out.push({id:id+'-shoe-'+i,pos:[v[0],v[1]-down+.026,v[2]],size:[.155,.053,.155],mat:'steel',type:'box'});
+ }
+ add('lower',[p[0],p[1]-down*.47,p[2]],[q[0],q[1]-down*.47,q[2]],.028,.028,'steel');
+ return out;
+}
+function railCollision(m){
+ if(m.type==='box'){SOLIDS.push(aabbOfPiece(m,'railMember'));return;}
+ const dy=Math.abs(m.a[1]-m.b[1]),len=Math.hypot(...m.a.map((v,i)=>m.b[i]-v)),r=Math.max(m.r0,m.r1);
+ // Horizontal rail members have an exact single AABB, vertical posts a single
+ // thin upright. Inclined members use short AABB segments so their collision
+ // follows the visually sloped tubes instead of becoming a large invisible wall.
+ const sloped=dy>.018&&Math.abs(len-dy)>.018,n=sloped?Math.max(1,Math.ceil(dy/.105)):1;
+ for(let j=0;j<n;j++){
+  const a=vMix(m.a,m.b,j/n),b=vMix(m.a,m.b,(j+1)/n),v=m.b.map((x,i)=>x-m.a[i]),l=Math.hypot(...v)||1;
+  // Cylindrical cap extends only radially, perpendicular to its direction.
+  const pad=v.map(v=>r*Math.sqrt(Math.max(0,1-(v/l)**2)));
+  SOLIDS.push({id:m.id+'-seg-'+j,minX:Math.min(a[0],b[0])-pad[0],maxX:Math.max(a[0],b[0])+pad[0],
+   minY:Math.min(a[1],b[1])-pad[1],maxY:Math.max(a[1],b[1])+pad[1],
+   minZ:Math.min(a[2],b[2])-pad[2],maxZ:Math.max(a[2],b[2])+pad[2],mat:m.mat,kind:'railMember',render:false});
+ }
+}
+function addRailMembers(id,p,q,down,paint=true){
+ const members=railMemberSpec(id,p,q,down,paint);RAIL_MEMBERS.push(...members);
+ for(const m of members)railCollision(m);
+}
 function rail(id,axis,k,a,b,y,h=.95){
  const q={id,axis,k,a,b,y,h};RAILS.push(q);
- faceBox(id,axis,k,a,b,y,y+h,.082,'steel','rail',false).render=false;
+ const p=axis==='x'?[a,y+h,k]:[k,y+h,a],v=axis==='x'?[b,y+h,k]:[k,y+h,b];
+ addRailMembers(id,p,v,h,true);
 }
 rail('north-ledg1','x',-9.43,-16.04,-11.61,4.2);rail('north-ledg2','x',-9.43,-8.05,-.8,4.2);rail('north-ledg3','x',-9.43,2.1,16.0,4.2);
 rail('west-ledg1','z',-16.23,-8.83,-1.65,4.2);rail('west-ledg2','z',-16.23,1.22,5.32,4.2);rail('west-ledg3','z',-16.23,6.6,10.3,4.2);rail('west-end','x',10.46,-21.4,-16.31,4.2);
@@ -154,6 +210,13 @@ rail('east-ledg1','z',16.34,-8.93,-1.62,4.2);rail('east-ledg2','z',16.34,1.17,6.
 for(const [i,a,b] of [[0,-16,-8],[1,-6.6,3.6],[2,4.78,16.1]])rail('bridge-n-'+i,'x',-1.31,a,b,4.2);
 for(const [i,a,b] of [[0,-16,-3.9],[1,-2.5,7.3],[2,8.48,16.1]])rail('bridge-s-'+i,'x',.76,a,b,4.2);
 rail('cellar-edge-w','z',9.84,-4.75,4.40,0,.92);rail('cellar-edge-e','z',14.15,-4.75,4.40,0,.92);rail('cellar-edge-end','x',-5.06,9.86,14.12,0,.92);
+for(const s of STAIRS){
+ if(s.isRamp)continue;
+ const {x1,x2,z1,z2,y,y2,axis}=s,ax=axis==='x',sw=ax?z2-z1:x2-x1,span=ax?x2-x1:z2-z1;
+ const P=(u,v,h)=>ax?[x1+u,h,z1+v]:[x1+v,h,z1+u];
+ for(const [i,side] of [.10,sw-.10].entries())addRailMembers(s.id+'-side-'+i,P(0,side,y+.91),P(span,side,y2+.91),.90,true);
+}
+
 export const TREES=[
  [-32.0,26.8,8.7,.32],[-35.55,9.25,8.95,.36],[-34,-19.8,10.1,.39],[-17.9,-27.8,8.15,.28],
  [10.9,-33.5,8.80,.32],[32,-23.9,10.85,.41],[36.2,.95,9.15,.34],[33.5,23.75,8.75,.34],[-12.6,34.9,7.90,.32],
@@ -193,6 +256,7 @@ export function findSurface(x,z,maxY=Infinity) {
 }
 export function floorHeightAt(x,z,maxFootY=Infinity) {const s=findSurface(x,z,maxFootY);return s?surfaceY(s,x,z):-Infinity;}
 export function materialAt(x,z,footY=.3){
+ if(!Number.isFinite(x+z+footY))return 'soil';
  const s=findSurface(x,z,footY+.15);if(!s)return 'soil';
  for(const [a,b,w,d] of GLASS_PATCHES)if(Math.abs(footY)<.18&&((x-a)/w)**2+((z-b)/d)**2<1)return 'glass';
  for(const [a,b,w,d] of MUD_PATCHES)if(Math.abs(footY)<.25&&((x-a)/w)**2+((z-b)/d)**2<.87)return 'mud';
@@ -218,11 +282,12 @@ export const NAV_POINTS=[
  n(-18.5,6.0,4.2),n(0,-.3,4.2),n(18.9,-.3,4.2),n(18.9,8.95,4.2),n(16.34,8.95,4.2),n(6.23,8.95),               //44..49
  n(10.05,-11.8,4.2),n(18.7,-9.9,4.2),n(-5.4,11.8),n(-16,10.2),n(-15.65,-11.2),n(6.4,-4.4),               //50..55
  n(12,1.25,-1.2),n(-35,-.8),n(33,-1),n(2,34.4),n(2,-32.2),n(12,8.94,2.4),n(-9.8,-4.31,2.11),             //56..62
- n(4.03,-22.6),n(4.04,-26.2),n(-21,27.74),n(-27.82,27.82),n(-14.55,25.15),n(-14.17,23.1),n(15.8,6.35),n(3.42,-7.40),n(3.43,-10.25) //63..71
+ n(4.03,-22.6),n(4.04,-26.2),n(-21,27.74),n(-27.82,27.82),n(-14.55,25.15),n(-14.17,23.1),n(15.8,6.35),n(3.42,-7.40),n(3.43,-10.25), //63..71
+ n(5.15,8.95),n(5.15,6.30),n(-9.8,1.95) //72..74 stair-end approach, clear of the actual side rails
 ];
 export const NAV_EDGES=[];
 const chain = (...p)=> {for(let j=1;j<p.length;j++){let i=p[j-1],k=p[j];NAV_EDGES.push([i,k]);NAV_POINTS[i].links.push(k);NAV_POINTS[k].links.push(i);}};
 chain(0,1,2,3,4,5,6,7,63,64,8);chain(0,9,10,65,66,11,12,13,14,15,16,32,8,23,22,21,20,19,18,17,0);
-chain(9,67,68,24,25,26,27,28,13);chain(25,52,2,49,35,69,34,33,20);chain(26,39,3);chain(27,29,54,30,31,32);
+chain(9,67,68,24,25,26,27,28,13);chain(25,52,2,49,72,73,35,69,34,33,20);chain(26,39,74,3);chain(27,29,54,30,31,32);
 chain(5,30);chain(4,55,70,71,6);chain(35,56,36,37,38);chain(39,62,40,41,42,43,44);chain(43,45,46,47,48,61,49);
 chain(41,50,51,46);chain(10,24);chain(26,53,25);chain(57,13);chain(58,20);chain(59,0);chain(60,8);

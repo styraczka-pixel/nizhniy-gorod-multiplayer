@@ -34,10 +34,11 @@ export function normalizeSettings(next={},prev=AUDIO_DEFAULTS){
   return out;
 }
 export function surfaceKey(raw){const s=clean(worldMaterials.get(raw)??raw);if(/steel|metal|grate|grating|iron|rail|sheet|alumin|paint|tread|rust/.test(s))return 'metal';if(/glass|shard/.test(s))return 'glass';if(/wood|timber|plank|crate|board|bark/.test(s))return 'wood';if(/shallowwater|water|puddle|liquid/.test(s))return 'water';if(/mud|swamp|wetdirt/.test(s))return 'mud';if(/grass|leaves|foliage|moss/.test(s))return 'grass';if(/soil|dirt|earth|gravel|sand|ground/.test(s))return 'soil';return 'concrete';}
-export function weaponCue(raw){const s=clean(raw);if(s==='2'||/awm|scope|heavy|long|sniper|ram/.test(s))return 'ram';if(s==='3'||/glock|sidearm|pistol|slate|compact/.test(s))return 'slate';return 'arc';}
-const tx={shot:'fire',shoot:'fire',gunshot:'fire',equip:'switch',swap:'switch',dryfire:'empty',eject:'casing',shell:'casing',whizz:'passby',whiz:'passby',ricochet:'impact',step:'footstep',jumped:'jump',landing:'land',damage:'hurt',eliminate:'hit',confirm:'select',click:'select',hover:'ui',navigation:'ui',cancel:'back',roundstart:'round',roundend:'round',matchstart:'start',matchend:'round',roundwin:'win',victory:'win',defeat:'lose',roundloss:'lose',metalcreak:'creak',leaves:'rustle',fabricmovement:'fabric',equipment:'gear',glassbreak:'glass',breathing:'breath',manipulate:'mechanical',mag:'magazine',prone:'crawl',crouch:'fabric',reloadstart:'reload'};
+export function weaponCue(raw){const s=clean(raw);if(s==='4'||/knife|butterfly|flip/.test(s))return 'flip';if(s==='2'||/awm|awp|scope|heavy|long|sniper|ram/.test(s))return 'ram';if(s==='3'||/glock|sidearm|pistol|slate|compact/.test(s))return 'slate';return 'arc';}
+const tx={shot:'fire',shoot:'fire',gunshot:'fire',equip:'switch',swap:'switch',dryfire:'empty',eject:'casing',shell:'casing',whizz:'passby',whiz:'passby',ricochet:'impact',step:'footstep',jumped:'jump',landing:'land',damage:'hurt',eliminate:'hit',confirm:'select',click:'select',hover:'ui',navigation:'ui',cancel:'back',roundstart:'round',roundend:'round',matchstart:'start',matchend:'round',roundwin:'win',victory:'win',defeat:'lose',roundloss:'lose',metalcreak:'creak',leaves:'rustle',fabricmovement:'fabric',equipment:'gear',glassbreak:'glass',breathing:'breath',manipulate:'mechanical',mag:'magazine',prone:'crawl',crouch:'fabric',reloadstart:'reload',knifeswing:'flip',knifeinspect:'twirl',knifeequip:'twirl',grenadethrow:'release',grenadebounce:'pebble',grenadeburst:'veil'};
 const defs={
   fire:['weapon',.82,5],reload:['weapon',.46,3],switch:['weapon',.36,2],empty:['weapon',.38,2],magazine:['weapon',.43,2],mechanical:['weapon',.36,2],casing:['weapon',.20,1],passby:['weapon',.46,4],impact:['weapon',.46,3],
+  flip:['weapon',.28,3],twirl:['weapon',.20,2],release:['weapon',.22,2],pebble:['weapon',.24,2],veil:['weapon',.41,4],
   footstep:['footstep',.46,3],crawl:['footstep',.31,2],jump:['character',.39,3],land:['footstep',.53,4],gear:['character',.22,1],fabric:['character',.28,1],breath:['character',.22,2],hurt:['character',.54,5],hit:['interface',.40,5],
   glass:['environment',.48,3],rustle:['environment',.32,1],creak:['environment',.37,1],bird:['environment',.39,1],debris:['environment',.33,1],drip:['environment',.40,1],door:['environment',.48,3],
   ui:['interface',.32,2],select:['interface',.43,3],back:['interface',.36,3],error:['interface',.42,3],countdown:['interface',.48,4],start:['interface',.53,4],round:['interface',.44,4],win:['interface',.52,4],lose:['interface',.45,4]
@@ -47,13 +48,16 @@ export function gameAudioCue(event,state,localId){
   const e=event||{},p=state?.players?.[e.player],local=e.player===localId;
   const foot=['step','jump','land'].includes(e.type),where=vec(e.from??e.at)??(p?vec({x:p.x,y:p.y+(foot?.12:p.eyeHeight||1),z:p.z}):null);
   const position=where&&foot?[where[0],where[1]+.09,where[2]]:where;
-  const o=local||!position?{}:{position},weapon=e.weapon??p?.weapon;
-  if(e.player!=null&&!local&&!position&&['shot','reload','equip','step','jump','land','door'].includes(e.type))return null;
+  const o=local||!position?{}:{position},weapon=e.weapon??p?.weapon??e.slot;
+  if(e.player!=null&&!local&&!position&&['shot','reload','equip','step','jump','land','door','grenadeThrow','grenadeBounce','grenadeBurst','knifeInspect'].includes(e.type))return null;
   const surface=e.surface||(p?materialAt(p.x,p.z,p.y):'concrete');
   switch(e.type){
-    case 'shot':return ['fire',{...o,weapon,from:e.from,to:e.to,solid:e.solid,target:e.target}];
+    case 'shot':if(weaponCue(weapon??e.slot)==='flip')return ['knifeSwing',{...o,detail:false}];return ['fire',{...o,weapon,from:e.from,to:e.to,solid:e.solid,target:e.target}];
     case 'reload':return ['reload',{...o,weapon}];
-    case 'equip':return ['switch',{...o,weapon}];
+    case 'equip':return [weaponCue(weapon??e.slot)==='flip'?'knifeEquip':'switch',{...o,weapon}];
+    case 'knifeInspect':return ['knifeInspect',{...o,detail:false}];
+    case 'grenadeThrow':return ['grenadeThrow',{...o,detail:false}];
+    case 'grenadeBounce':case 'grenadeBurst':{const point=vec(e.at);return point?[e.type,{position:point,detail:false}]:null;}
     case 'step':return ['footstep',{...o,surface,gait:e.stance==='prone'?'crawl':e.stance==='crouch'?'crouch':e.run?'run':'walk'}];
     case 'jump':return ['jump',o];
     case 'land':return ['land',{...o,force:e.force,surface}];
@@ -118,7 +122,7 @@ export function createAudio(options={}){
     try{aborter=typeof AbortController!=='undefined'?new AbortController():null;if(aborter){fetchTimeout=setTimeout(()=>{if(atlasStatus==='loading'){aborter?.abort();atlasStatus='procedural';}},12000);fetchTimeout.unref?.();}}catch{}
     (async()=>{
       try{
-        const response=await fetcher(options.bankUrl||new URL('../assets/sounds/relay.ogg',import.meta.url),{signal:aborter?.signal,credentials:'same-origin'});
+        const response=await fetcher(options.bankUrl||new URL('../assets/sounds/relay.ogg?v='+ATLAS_FRAMES,import.meta.url),{signal:aborter?.signal,credentials:'same-origin'});
         if(!response?.ok)throw new Error('Atlas unavailable');const bytes=await response.arrayBuffer();if(dead||ctx!==originalContext)return;
         let decoder=ctx;const OC=options.offlineAudioContext===undefined?(globalThis.OfflineAudioContext||globalThis.webkitOfflineAudioContext):options.offlineAudioContext;
         if(OC){try{decoder=new OC(1,1,SAMPLE_RATE);}catch{}}
@@ -201,15 +205,15 @@ export function createAudio(options={}){
       }
       const number=++vc;source.onended=()=>dropVoice(number);voices.set(number,{id:number,group,priority:score,source,nodes,hrtf,until:when+asset.duration/rate+.20});
       try{source.start(when,asset.offset,asset.duration);}catch(e){dropVoice(number,true);throw e;}
-      played++;peakVoices=Math.max(peakVoices,voices.size);last={cue:id,group,spatial:!!pos,occlusion:occ,distance:dist,attenuation:atten*edge,sourceRoom:room,hrtf,rate,variant};return true;
+      played++;peakVoices=Math.max(peakVoices,voices.size);last={cue:id,group,spatial:!!pos,occlusion:occ,distance:dist,attenuation:atten*edge,gain,sourceRoom:room,hrtf,rate,variant};return true;
     }catch{if(source)source.onended=null;for(const n of nodes)detach(n);dropped++;return false;}
   }
   function play(raw,o={}){
     if(!o||typeof o!=='object')o={};let type=clean(raw);type=tx[type]||type;const d=defs[type];if(!d||!audible()||prefs.muted||prefs.master<=0||prefs[d[0]]<=0)return false;
     if(o.eventId!=null){const k=String(o.eventId)+':'+type;if(seen.has(k))return false;seen.add(k);recent.push(k);if(recent.length>144)seen.delete(recent.shift());}
     let [group,gain,priority]=d,id=type,rate=.947+rand()*.106;const surf=surfaceKey(o.surface??o.material);
-    if(type==='fire')id=weaponCue(o.weapon??o.slot);
-    if(type==='reload'||type==='switch'){const shape=weaponCue(o.weapon??o.slot);rate*=shape==='ram'?.86:shape==='slate'?1.16:1;}
+    if(type==='fire'){id=weaponCue(o.weapon??o.slot);if(id==='flip'){type='flip';gain=.28;priority=3;}else if(id==='ram'){gain*=1.24;rate=.968+rand()*.064;}}
+    if(type==='reload'||type==='switch'){const shape=weaponCue(o.weapon??o.slot);if(shape==='flip'){id='twirl';gain=.20;}else rate*=shape==='ram'?.86:shape==='slate'?1.16:1;}
     if(type==='door'){id='creak';rate=o.open===false?1.31:1.04;}
     if(type==='impact'){id='impact-'+({concrete:'stone',grass:'earth',soil:'earth',mud:'earth'}[surf]||surf);}
     if(type==='footstep'){

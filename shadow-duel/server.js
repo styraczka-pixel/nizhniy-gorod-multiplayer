@@ -20,7 +20,7 @@ export const PROTOCOL_VERSION=1;
 export const MODES=Object.freeze(['classic','sniper','pistol','realistic']);
 export const CAMOS=Object.freeze(['woodland','urban','digital','dark','ghillie']);
 const MAX_PAYLOAD=4096, MAX_BUFFER=524288, SLOTS=['p1','p2'];
-const MOTIONS=['x','z','yaw','pitch','lean'], BUTTONS=['run','jump','crouch','prone','fire','aim','reload','interact'];
+const MOTIONS=['x','z','yaw','pitch','lean'], BUTTONS=['run','jump','crouch','prone','fire','aim','reload','interact','grenade'];
 const EDGES=['jump','reload','interact','fire'];
 const allowedFrameKeys=new Set([...MOTIONS,...BUTTONS,'slot']);
 const CONTROL_FIELDS=Object.freeze({
@@ -37,7 +37,7 @@ function validateMessage(value){
 
 const own=(a,k)=>Object.hasOwn(a,k);
 const plain=a=>!!a&&typeof a==='object'&&!Array.isArray(a);
-const blank=()=>({x:0,z:0,yaw:0,pitch:0,lean:0,run:false,jump:false,crouch:false,prone:false,fire:false,aim:false,reload:false,interact:false,slot:0});
+const blank=()=>({x:0,z:0,yaw:0,pitch:0,lean:0,run:false,jump:false,crouch:false,prone:false,fire:false,aim:false,reload:false,interact:false,grenade:false,slot:0});
 const SAME=Symbol('unchanged'),REBASE=Symbol('keyframe');
 function valueEqual(a,b){if(Object.is(a,b))return true;if(Array.isArray(a)&&Array.isArray(b))return a.length===b.length&&a.every((v,i)=>valueEqual(v,b[i]));if(plain(a)&&plain(b)){const k=Object.keys(a);return k.length===Object.keys(b).length&&k.every(x=>own(b,x)&&valueEqual(a[x],b[x]));}return false;}
 function diffState(a,b,depth=0){
@@ -54,7 +54,7 @@ function diffState(a,b,depth=0){
   }
   return n?d:SAME;
 }
-const resetMotion=p=>{p.latest={...blank(),yaw:p.latest?.yaw||0,pitch:p.latest?.pitch||0};p.edges={};p.pendingSlot=0;p.received=0;};
+const resetMotion=(p,keepActionHeld=false)=>{p.latest={...blank(),yaw:p.latest?.yaw||0,pitch:p.latest?.pitch||0};p.edges={};p.pendingSlot=0;p.grenadeQueued=0;p.grenadePulseHigh=keepActionHeld;if(!keepActionHeld)p.grenadeWireHeld=false;p.received=0;};
 const issue=code=>Object.assign(new Error(code),{code});
 const bounded=(value,lo,hi,name)=>{const n=Number(value);if(!Number.isInteger(n)||n<lo||n>hi)throw new Error('Invalid setting: '+name);return n;};
 
@@ -103,7 +103,7 @@ function validateFrame(data){
   for(const k of MOTIONS)if(own(data,k)){const n=data[k];if(typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>(k==='yaw'?1e6:k==='pitch'?1.7:1.002))throw issue('invalid_input');f[k]=n;}
   f.yaw=Math.atan2(Math.sin(f.yaw),Math.cos(f.yaw));f.pitch=Math.max(-1.56,Math.min(1.56,f.pitch));
   for(const k of BUTTONS)if(own(data,k)){if(typeof data[k]!=='boolean')throw issue('invalid_input');f[k]=data[k];}
-  if(own(data,'slot')){if(!Number.isInteger(data.slot)||data.slot<0||data.slot>3)throw issue('invalid_input');f.slot=data.slot;}
+  if(own(data,'slot')){if(!Number.isInteger(data.slot)||data.slot<0||data.slot>4)throw issue('invalid_input');f.slot=data.slot;}
   return f;
 }
 const send=(sock,obj)=>{
@@ -197,6 +197,7 @@ export async function createDuelServer(opts={}){
     const g=r.game;
     if(g&&g.phase!=='matchOver'&&!(g.phase==='countdown'&&g.round<=1)){
       g.phase='matchOver';g.phaseTime=0;g.matchWinner=left[0].id;g.reason='forfeit';g.finishReason=explicit?'left':'disconnect';r.status='results';
+      if(Array.isArray(g.grenades))g.grenades=[];for(const avatar of Object.values(g.players))if('throwLeft' in avatar)avatar.throwLeft=0;
       r.events=[{seq:++g.eventSeq,tick:g.tick,type:'matchEnd',player:g.matchWinner,winner:g.matchWinner,scores:{...g.scores},reason:g.finishReason,elapsed:g.elapsed}];
       for(const q of left){q.ready=false;q.rematch=false;}
       r.lastUse=epoch();capture(r);
@@ -206,7 +207,7 @@ export async function createDuelServer(opts={}){
   }
   function makePlayer(c,r,id,details){
     const p={id,code:r.code,name:details.name,camo:details.camo,token:randomBytes(32).toString('base64url'),socket:c.ws,
-      ready:false,loaded:false,rematch:false,ping:c.lastRtt??null,seen:0,applied:0,expires:0,latest:blank(),edges:{},pendingSlot:0,received:0};
+      ready:false,loaded:false,rematch:false,ping:c.lastRtt??null,seen:0,applied:0,expires:0,latest:blank(),edges:{},pendingSlot:0,grenadeQueued:0,grenadePulseHigh:false,grenadeWireHeld:false,received:0};
     r.players[id]=p;c.player=p;tokens.set(p.token,p);
     send(c.ws,{type:'session',token:p.token,code:r.code,selfId:id,graceMs:settings.graceMs});return p;
   }
@@ -219,8 +220,14 @@ export async function createDuelServer(opts={}){
     announce(r);capture(r);
   }
   function nextInput(p,now){
-    let frame;if(!p.received||now-p.received>300){frame={...blank(),yaw:p.latest.yaw,pitch:p.latest.pitch};}
-    else{frame={...p.latest,...p.edges,slot:p.pendingSlot||p.latest.slot};}
+    const fresh=!!p.received&&now-p.received<=300;
+    const frame=fresh?{...p.latest,...p.edges,slot:p.pendingSlot||p.latest.slot}:{...blank(),yaw:p.latest.yaw,pitch:p.latest.pitch};
+    // A generic virtual-item action is sent as one rising-edge pulse, not a held state.
+    // Separate pulses by a false tick even when rapid input transitions arrive together.
+    if(!fresh)p.grenadeQueued=0;
+    frame.grenade=!!(fresh&&!p.grenadePulseHigh&&p.grenadeQueued>0);
+    if(frame.grenade)p.grenadeQueued--;
+    p.grenadePulseHigh=frame.grenade;
     p.edges={};p.pendingSlot=0;p.applied=p.seen;frame.seq=p.applied;return frame;
   }
   function freshCode(){
@@ -234,7 +241,7 @@ export async function createDuelServer(opts={}){
     // A refresh may establish its new transport before the old close callback arrives.
     // Replace the transport, not the seat. The detached callback can no longer mutate this player.
     if(p.socket&&p.socket!==c.ws){const old=peers.get(p.socket);if(old)old.player=null;send(p.socket,{type:'closed',code:r.code,reason:'session_replaced'});p.socket.close(4001,'session replaced');}
-    p.socket=c.ws;c.player=p;p.expires=0;p.applied=p.seen;p.base=null;resetMotion(p);r.lastUse=epoch();
+    p.socket=c.ws;c.player=p;p.expires=0;p.applied=p.seen;p.base=null;resetMotion(p,true);r.lastUse=epoch();
     if(r.status==='paused'&&members(r).length===2&&members(r).every(q=>q.socket)){r.status='playing';}
     send(c.ws,{type:'session',token:p.token,code:r.code,selfId:p.id,graceMs:settings.graceMs,ack:p.applied,resumed:true});
     announce(r);if(r.game)capture(r,{one:p,flush:false});
@@ -287,6 +294,7 @@ export async function createDuelServer(opts={}){
         if(m.seq<=p.seen)return; // Monotonic idempotence; an old packet never restores state.
         const frame=validateFrame(m.frame);
         for(const k of EDGES)if(frame[k]&&!p.latest[k])p.edges[k]=true;
+        if(frame.grenade&&!p.grenadeWireHeld)p.grenadeQueued=Math.min(2,p.grenadeQueued+1);p.grenadeWireHeld=frame.grenade;
         if(frame.slot)p.pendingSlot=frame.slot;
         p.latest=frame;p.seen=m.seq;p.received=t;break;
       }
@@ -353,13 +361,18 @@ export async function createDuelServer(opts={}){
     });
     ws.on('close',()=>{
       peers.delete(ws);const p=c.player,r=roomOf(p);c.player=null;
-      if(!p||!r||p.socket!==ws)return;p.socket=null;p.expires=epoch()+settings.graceMs;p.ping=null;resetMotion(p);
+      if(!p||!r||p.socket!==ws)return;p.socket=null;p.expires=epoch()+settings.graceMs;p.ping=null;resetMotion(p,true);
       if(stopping)return;
-      if(r.status==='playing')r.status='paused';
+      if(r.status==='playing'){
+        r.status='paused';
+        // Pause discards both seats' unapplied controls, not their game state.
+        // On resume require a released tick before another discrete item action.
+        for(const q of members(r)){q.applied=q.seen;resetMotion(q,true);}
+      }
       if(r.status==='lobby'){p.ready=false;p.loaded=false;}
       announce(r);
     });
-    send(ws,{type:'hello',version:PROTOCOL_VERSION,features:['delta1'],stepHz:Math.round(1/fixedDt),snapshotHz:Math.round(1/fixedDt/3),graceMs:settings.graceMs,serverTime:t});
+    send(ws,{type:'hello',version:PROTOCOL_VERSION,features:['delta1','virtual-items1'],stepHz:Math.round(1/fixedDt),snapshotHz:Math.round(1/fixedDt/3),graceMs:settings.graceMs,serverTime:t});
     const beat=Buffer.alloc(8);c.pingStamp=t;beat.writeBigUInt64BE(BigInt(t));ws.ping(beat,()=>{});
   });
   function tick(now){
@@ -369,7 +382,7 @@ export async function createDuelServer(opts={}){
         const inputs={};for(const p of members(r))inputs[p.id]=nextInput(p,now);
         const previous=r.game.phase,previousRound=r.game.round;
         sim.stepMatch(r.game,inputs,fixedDt);
-        if(previousRound!==r.game.round)for(const p of members(r)){resetMotion(p);p.latest.yaw=r.game.players[p.id].yaw;p.latest.pitch=r.game.players[p.id].pitch;}
+        if(previousRound!==r.game.round)for(const p of members(r)){resetMotion(p,true);p.latest.yaw=r.game.players[p.id].yaw;p.latest.pitch=r.game.players[p.id].pitch;}
         for(const e of r.game.events||[])if(r.events.length<128)r.events.push(e);
         if(r.game.phase==='matchOver'){r.status='results';r.lastUse=now;for(const p of members(r)){p.ready=false;p.rematch=false;}capture(r);announce(r);}
         else if(r.game.tick%3===0||previous!==r.game.phase)capture(r);

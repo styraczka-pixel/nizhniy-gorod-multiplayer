@@ -1,6 +1,6 @@
 # Нижний город и SHADOW DUEL
 
-Один сервис Render обслуживает две игры. [Нижний город](https://nizhniy-gorod-multiplayer.onrender.com/) использует `/ws`, а [SHADOW DUEL 0.2](https://nizhniy-gorod-multiplayer.onrender.com/shadow-duel/) использует `/shadow-duel/ws`. У каждой игры свои подключения и состояние.
+Один сервис Render обслуживает две игры. [Нижний город](https://nizhniy-gorod-multiplayer.onrender.com/) использует `/ws`, а [SHADOW DUEL 0.3](https://nizhniy-gorod-multiplayer.onrender.com/shadow-duel/) использует `/shadow-duel/ws`. У каждой игры свои подключения и состояние.
 
 Чтобы начать дуэль, откройте ссылку SHADOW DUEL на двух компьютерах. В сетевом режиме один игрок создаёт комнату и сообщает шестизначный код второму. Второй вводит код при подключении. Оба подтверждают готовность. Для игры нужен браузер с WebGL 2.
 

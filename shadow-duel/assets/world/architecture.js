@@ -1,4 +1,4 @@
-import {SOLIDS,WALL_BAYS,STAIRS,RAILS} from '../../shared/world-layout.js';
+import {SOLIDS,WALL_BAYS,STAIRS,RAIL_MEMBERS,windowFrameSpec} from '../../shared/world-layout.js';
 import {random,unit,minus,mul,plus,mix} from './mesh.js';
 const pi=Math.PI;
 export function architecture(k){
@@ -26,12 +26,9 @@ export function architecture(k){
    f(m,p,c,uv?coords:undefined);
   };
   if(type==='window'){
-   const sy=(dx?2.08:2.36)+.18,ey=7.76,nx=5,ny=3,lo=a+.32,hi=z-.32,wi=hi-lo,dv=(ey-sy)/ny,du=wi/nx;
-   // Deep reveals, structural angle and thinner glazing bars. Most holes are
-   // left open; glass survives toward jambs instead of random opaque wallpaper.
-   box(u,sy+.06,.03,wi,.15,.28,'steel',.92);box(u,ey-.06,.04,wi,.17,.27,'iron',.88);
-   for(let j=0;j<=nx;j++)box(lo+j*du,(ey+sy)/2,.035,j===0||j===nx?.15:.074,ey-sy,.15,'paint',.76);
-   for(let j=1;j<ny;j++)box(u,sy+j*dv,.03,wi,.09,.13,'paint',.78);
+   const {sy,ey,nx,ny,lo,hi,wi,dv,du,pieces}=windowFrameSpec(s);
+   // Window bars are the exact same boxes seen by the shared simulation.
+   for(const p of pieces)b(...p.pos,...p.size,p.mat,p.tint);
    for(let j=0;j<nx;j++)for(let v=0;v<ny;v++){
     const xx=lo+j*du+.055,yy=sy+v*dv+.052,ww=du-.11,hh=dv-.10,chance=r();
     if(chance<.16){Q(xx,yy,xx+ww,yy+hh,-.015,'glass',.68+r()*.36);continue;}
@@ -145,13 +142,12 @@ export function architecture(k){
   beam([-21.85,8.36,z],[21.85,8.36,z],.17,.16,'iron',.98);beam([-21.85,8.88,z],[21.85,8.88,z],.15,.15,'iron',1.06);
   for(let i=0;i<15;i++){let x=-21.85+i*2.914;beam([x,i%2?8.85:8.39,z],[x+2.914,i%2?8.39:8.85,z],.065,.072,'steel',.97);}
  }
- function railSeg(p,q,down=.90,paint=true){
-  cy(p,q,.055,.055,paint?'ochre':'steel',7,.94);
-  let ll=Math.hypot(...minus(q,p)),n=Math.max(1,Math.ceil(ll/2.0));
-  for(let j=0;j<=n;j++){let v=mix(p,q,j/n);cy([v[0],v[1]-down,v[2]],v,.041,.045,'iron',7);b(v[0],v[1]-down+.026,v[2],.155,.053,.155,'steel');}
-  const a=[p[0],p[1]-down*.47,p[2]],e=[q[0],q[1]-down*.47,q[2]];cy(a,e,.028,.028,'steel',7);
+ // The same explicit rails, posts and shoe brackets define both render
+ // geometry and collision; gaps between members are now true gaps.
+ for(const m of RAIL_MEMBERS){
+  if(m.type==='box')b(...m.pos,...m.size,m.mat);
+  else cy(m.a,m.b,m.r0,m.r1,m.mat,7,.94);
  }
- for(const q of RAILS){const p=q.axis==='x'?[q.a,q.y+q.h,q.k]:[q.k,q.y+q.h,q.a],t=q.axis==='x'?[q.b,q.y+q.h,q.k]:[q.k,q.y+q.h,q.b];railSeg(p,t,q.h);}
  for(const s of STAIRS){
   const {x1,x2,z1,z2,y,y2,axis}=s,ax=axis==='x',sw=ax?z2-z1:x2-x1,span=ax?x2-x1:z2-z1;
   const P=(u,v,h)=>ax?[x1+u,h,z1+v]:[x1+v,h,z1+u];
@@ -168,7 +164,6 @@ export function architecture(k){
   }
   for(const side of [.10,sw-.10]){
    beam(P(0,side,y-.16),P(span,side,y2-.16),.14,.31,'steel',.88);
-   railSeg(P(0,side,y+.91),P(span,side,y2+.91),.90,true);
   }
  }
  // Long fluorescent-era lamp housings hang at safe ceiling clearance from

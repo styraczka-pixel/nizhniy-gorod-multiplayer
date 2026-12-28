@@ -68,6 +68,7 @@ export class Kit {
   for(const b of this.batch.values()){
    const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(b.p,3));geo.setAttribute('normal',new T.Float32BufferAttribute(b.n,3));geo.setAttribute('uv',new T.Float32BufferAttribute(b.uv,2));geo.setAttribute('color',new T.Float32BufferAttribute(b.c,3));geo.setIndex(b.idx);geo.computeBoundingSphere();geo.computeBoundingBox();
    const mat=this.mats[b.m];if(!mat)throw Error('Missing world material '+b.m);
+   if(['grass','shrub'].includes(b.m)){geo.boundingSphere.radius+=.09;geo.boundingBox.expandByScalar(.09);}
    const mesh=new T.Mesh(geo,mat);mesh.name='Works07 / '+b.tag;mesh.castShadow=mat.userData.casts!==false;mesh.receiveShadow=mat.userData.receives!==false;mesh.renderOrder=mat.userData.order||0;mesh.userData.layer=b.layer;mesh.userData.mat=b.m;group.add(mesh);created.push(mesh);
   }this.batch.clear();return created;
  }

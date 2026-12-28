@@ -4,7 +4,7 @@
 export const SAMPLE_RATE = 24000;
 // [clip length in seconds, number of independently generated performances]
 export const CUES = Object.freeze({
-  'arc': [.26,4], 'ram': [.67,3], 'slate': [.20,4], 'reload': [.69,2],
+  'arc': [.26,4], 'ram': [.98,4], 'slate': [.20,4], 'reload': [.69,2],
   'switch': [.25,2], 'mechanical': [.15,3], 'magazine': [.24,2], 'empty': [.085,2],
   'casing': [.47,3], 'passby': [.25,3], 'impact-stone': [.25,3],
   'impact-metal': [.38,3], 'impact-earth': [.24,3], 'impact-water': [.35,2],
@@ -17,7 +17,8 @@ export const CUES = Object.freeze({
   'debris': [.74,3], 'rustle': [1.28,3], 'bird': [.72,3], 'drip': [.56,2],
   'air-in': [5.4,2], 'air-out': [7.2,2],
   'ui': [.073,2], 'select': [.13,2], 'back': [.13,1], 'error': [.22,1],
-  'countdown': [.17,1], 'start': [.38,1], 'round': [.42,1], 'win': [.52,1], 'lose': [.62,1]
+  'countdown': [.17,1], 'start': [.38,1], 'round': [.42,1], 'win': [.52,1], 'lose': [.62,1],
+  'flip': [.26,4], 'twirl': [.34,3], 'release': [.23,3], 'pebble': [.19,3], 'veil': [.93,4]
 });
 const TAU = Math.PI*2;
 // Lossy codecs can overshoot transients; leave headroom in the asset as well as the mix.
@@ -93,13 +94,25 @@ export function renderCue(id, variant=0, rate=SAMPLE_RATE) {
       air(0,.119,.96,160,6750*w,4.2,.0014);mode(0,.142,.54,171*w,66*w,5.4);
       air(.022,.137,.53,280,2180*w,4.6,.002);tick(.062+shift,.26,1.28);mode(.008,.137,.15,546*w,275*w,6);
     }else if(id==='ram'){
-      air(0,.185,1.18,62,4400*w,4,.002);mode(.002,.35,.74,139*w,51*w,5,.13);
-      air(.037,.37,.45,72,960*w,3.8,.008);mode(.048,.21,.23,275*w,108*w,6);
-      air(.12,.32,.16,280,2300,3.8,.035);tick(.222+shift,.19,1.5);
+      // Cinematic oversized synthetic thump, designed as a dramatic audiovisual
+      // punctuation mark rather than a recording or a real device signature.
+      air(0,.135,.99,170,6900*w,4.7,.0010);tick(0,.51,1.15);
+      mode(.003,.58,.67,135*w,51*w,3.1,.23);mode(.012,.39,.45,282*w,108*w,3.5,.20);
+      air(.012,.58,1.04,65,1360*w,2.7,.011);air(.029,.56,.47,210,4320*w,2.1,.018);
+      mode(.070,.57,.27,88*w,46*w,2.9,.37);air(.105,.74,.34,110,1970,2.3,.049);
+      air(.212,.60,.20,310,4130,2.8,.040);mode(.21,.60,.14,151*w,106*w,3.9,.26);
     }else{
       tick(0,.93,.84);mode(.0005,.108,.45,304*w,103*w,5.1,.19);air(.002,.087,.83,480,8100*w,4.5,.001);
       mode(.016,.09,.18,1120*w,446*w,5);air(.032,.119,.34,220,2450,4,.003);
     }
+  }else if(id==='flip'||id==='twirl'||id==='release'||id==='pebble'||id==='veil'){
+    // Deliberately light, fictional prop feedback: brief cloth/ceramic textures
+    // and an abstract airy field transition. No real equipment recordings or sequences.
+    if(id==='flip'){air(.004,.19,.64,950,7200,1.4,.050);air(.065,.15,.41,280,3270,2.2,.018);mode(.057,.12,.19,1180*w,2380*w,5,.26);grit(.075,.06,5,.24,.68);}
+    if(id==='twirl'){air(0,.225,.70,390,5380,1.6,.019);shiver(.035,.18,7,.21,.73);air(.11,.19,.34,980,5900,1.9,.023);tick(.217+shift,.29,.80);}
+    if(id==='release'){air(0,.18,.77,360,4700,1.5,.048);mode(.047,.105,.23,580*w,310*w,4,.24);grit(.040,.10,6,.22,1.15);}
+    if(id==='pebble'){tick(.002,.78,1.24);mode(.001,.12,.36,640*w,240*w,3.9);shiver(.025,.11,4,.13,.68);}
+    if(id==='veil'){air(.001,.61,.92,350,4900,1.3,.065);air(.045,.78,.62,120,1750,1.8,.091);mode(.03,.46,.31,430*w,180*w,3.2,.35);shiver(.10,.53,17,.14,.67);air(.28,.61,.26,720,6200,2.2,.085);}
   }else if(id==='switch'||id==='reload'||id==='magazine'||id==='mechanical'||id==='empty'){
     if(id==='empty'){tick(0,.6,.77);mode(.004,.045,.16,1740*w,800*w,5);}
     if(id==='switch'){air(.004,.165,.49,340,5400,1.2,.018);grit(.055,.1,9,.27);tick(.119,.60,1.3);mode(.123,.08,.28,400*w,165*w,5);}
