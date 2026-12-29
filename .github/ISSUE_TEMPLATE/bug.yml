@@ -1,0 +1,42 @@
+name: Report a bug
+description: Help reproduce a gameplay, connection or graphics problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "English, українська, русский. Remove real room codes, invite links, chat and personal details before posting."
+  - type: dropdown
+    id: game
+    attributes:
+      label: Where did this happen?
+      options:
+        - Nizhniy Gorod
+        - SHADOW DUEL
+        - Both games or the shared server
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser version, operating system, live demo or local version, and graphics preset if relevant.
+      placeholder: "Chrome, Windows 11, 0.4 beta, Low, guest"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Include the game mode and the actions of each player. Use a placeholder for any room code.
+      placeholder: |
+        1. Host creates a room.
+        2. Guest opens the invite in another browser.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened and what did you expect?
+      description: Describe both screens if they differed. Include how often this happens.
+    validations:
+      required: true
