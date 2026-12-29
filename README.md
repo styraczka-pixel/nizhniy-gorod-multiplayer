@@ -1,20 +1,68 @@
-# Нижний город и SHADOW DUEL
+# Nizhniy Gorod & SHADOW DUEL
 
-Один сервис Render обслуживает две игры. [Нижний город](https://nizhniy-gorod-multiplayer.onrender.com/) использует `/ws`, а [SHADOW DUEL 0.3](https://nizhniy-gorod-multiplayer.onrender.com/shadow-duel/) использует `/shadow-duel/ws`. У каждой игры свои подключения и состояние.
+Explore a neon city with friends or challenge one player to a first-person duel. Both games run in the browser and share one Node.js server. No account required.
 
-Чтобы начать дуэль, откройте ссылку SHADOW DUEL на двух компьютерах. В сетевом режиме один игрок создаёт комнату и сообщает шестизначный код второму. Второй вводит код при подключении. Оба подтверждают готовность. Для игры нужен браузер с WebGL 2.
+<table>
+<tr>
+<th width="50%"><a href="https://nizhniy-gorod-multiplayer.onrender.com/">Play Nizhniy Gorod ↗</a></th>
+<th width="50%"><a href="https://nizhniy-gorod-multiplayer.onrender.com/shadow-duel/">Play SHADOW DUEL ↗</a></th>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="https://nizhniy-gorod-multiplayer.onrender.com/"><img width="520" alt="Rain and neon signs in the city hub" src="https://github.com/user-attachments/assets/f3756a9a-a6d0-4841-b76e-6a9b03df79df"></a><br><strong>Shared city · Russian</strong><br>Dig through mine floors, gather resources and send credits to friends.</td>
+<td width="50%" valign="top"><a href="https://nizhniy-gorod-multiplayer.onrender.com/shadow-duel/"><img width="520" alt="SHADOW DUEL menu overlooking the industrial yard at Site 04" src="https://github.com/user-attachments/assets/39c13d92-77cf-43f8-b47d-a61f4e086957"></a><br><strong>1v1 · Ukrainian &amp; English</strong><br>Train solo or invite a friend to Site 04. The first player to win five rounds takes the match.</td>
+</tr>
+</table>
 
-## Запуск на этом компьютере
+The hosted demos can take a minute to wake up. [Run locally](#run-locally) · [Инструкция на русском](#по-русски)
 
-1. Установи Node.js версии 18 или новее.
-2. Открой PowerShell в папке проекта `outputs`.
-3. Установи библиотеки командой `npm ci --omit=dev` и запусти `node server.js`.
-4. Открой [Нижний город](http://localhost:3000/) или [SHADOW DUEL](http://localhost:3000/shadow-duel/) в браузере.
-5. Во втором окне открой тот же адрес и введи другой ник.
+## Play with a friend
 
-Аккаунты игрокам не нужны. При перезапуске сервера активные комнаты закрываются. Остановка сервера — `Ctrl+C`.
+**Nizhniy Gorod** — Enter different nicknames, select **Играть онлайн** and press **▶ Играть**. Move with **WASD** or the arrow keys. Press **E** or **Space** to interact, hold **E** to mine, and press **M** or **Esc** for the menu. Try mining a block together. Once one player breaks it, both players see the opening.
 
-## Что синхронизируется
+**SHADOW DUEL** — Use a browser with WebGL 2. Choose **EN** for English. On one computer, select **Create Room** and share the six-digit code privately. On the other, select **Join by Code** and enter it. Both players mark themselves ready. For a solo session, choose **Training**.
+
+## Run locally
+
+With Git, Node.js 18 or newer and npm installed, run the following commands.
+
+```sh
+git clone https://github.com/styraczka-pixel/nizhniy-gorod-multiplayer.git
+cd nizhniy-gorod-multiplayer
+npm ci --omit=dev
+npm start
+```
+
+Open [the city](http://localhost:3000/) or [the duel](http://localhost:3000/shadow-duel/). For a quick multiplayer check, open the city in a second browser profile with another nickname. Stop the server with `Ctrl+C`.
+
+## How the games share a server
+
+| Game | Client | WebSocket | State |
+| --- | --- | --- | --- |
+| Nizhniy Gorod | [index.html](index.html) | `/ws` | [server.js](server.js) tracks players, mined blocks, resource timers and the last ten chat messages. |
+| SHADOW DUEL | [Three.js client](shadow-duel/client/) | `/shadow-duel/ws` | The [room server](shadow-duel/server.js) manages duels using the [shared simulation](shadow-duel/shared/sim.js). |
+
+Restarting the server closes active rooms and resets shared world state. City inventories, quests and upgrades stay in each player's browser. In-game transfers work only between connected players.
+
+To deploy your own copy on Render, connect your fork under **New → Blueprint**, review [render.yaml](render.yaml) and the service plan, then deploy. Both games use the same host. The health check is at `/health`.
+
+## По-русски
+
+[Нижний город](https://nizhniy-gorod-multiplayer.onrender.com/) · [SHADOW DUEL](https://nizhniy-gorod-multiplayer.onrender.com/shadow-duel/)
+
+<details>
+<summary>Управление, запуск на своём компьютере и синхронизация</summary>
+
+### Как играть
+
+В «Нижнем городе» введите разные ники, нажмите **Играть онлайн**, затем **▶ Играть**. Ходите с помощью **WASD** или стрелок. Для действия нажмите **E** или **пробел**, для добычи руды удерживайте **E**. Меню открывается по **M** или **Esc**.
+
+Для дуэли откройте SHADOW DUEL на двух компьютерах в браузере с WebGL 2. Один игрок создаёт комнату и передаёт второму шестизначный код. Второй подключается по коду. Оба подтверждают готовность. Для одиночной игры выберите тренировку.
+
+### Локальный запуск
+
+Установите Node.js 18 или новее и npm. Скачайте проект, откройте терминал в папке с корневым `package.json` и выполните `npm ci --omit=dev`, затем `npm start`. Откройте [город](http://localhost:3000/) или [дуэль](http://localhost:3000/shadow-duel/). Для остановки нажмите `Ctrl+C`. При перезапуске сервера активные комнаты закрываются.
+
+### Что синхронизируется в городе
 
 - Координаты, комнаты, этаж шахты, направление и цвет куртки.
 - Список подключённых игроков и отключения.
@@ -27,23 +75,16 @@
 
 Личные сохранения, инвентарь, задания и улучшения остаются в браузере игрока. Баланс загружается из личного сохранения при входе и синхронизируется с сервером для переводов; сервер не даёт клиенту менять чужой баланс. Идентификатор подключения создаётся заново при каждом входе, поэтому переводы доступны только игрокам, которые сейчас онлайн.
 
-## Публикация для друзей
+### Публикация для друзей
 
-В корне проекта есть `render.yaml` для бесплатного Node.js Web Service на Render. Чтобы получить публичный адрес:
+Для своей копии на Render выберите **New → Blueprint**, подключите свой репозиторий и проверьте настройки [render.yaml](render.yaml) и тариф. После запуска отправьте друзьям HTTPS-ссылку на сервис. Для дуэли добавьте к ней `/shadow-duel/`. Если сервис спит, первая загрузка может занять около минуты.
 
-1. Создай приватный Git-репозиторий и добавь в него содержимое этой папки.
-2. В Render выбери **New → Blueprint**, подключи этот репозиторий и подтверди бесплатный план.
-3. После успешного деплоя скопируй HTTPS-адрес сервиса и отправь его друзьям. Клиент сам подключится по WebSocket Secure.
+</details>
 
-Render принимает WebSocket-соединения, но бесплатный сервис засыпает после 15 минут без входящего трафика; пробуждение может занять около минуты. Локальная файловая система бесплатного экземпляра временная, поэтому сервер не подходит для хранения прогресса. Личные сохранения игры остаются в браузере игроков.
+## Report a bug
 
-Для временного доступа с домашнего компьютера можно открыть порт 3000 на роутере и разрешить входящие подключения в Windows Firewall. Друзьям понадобится публичный IP-адрес и порт: `http://ПУБЛИЧНЫЙ_IP:3000`. Провайдер может использовать CGNAT, при котором входящее подключение напрямую не работает.
+[Open an issue](https://github.com/styraczka-pixel/nizhniy-gorod-multiplayer/issues) with the game name, browser version, steps to reproduce and what each player saw. For graphics issues, include the graphics profile. Remove private room codes and chat messages from screenshots.
 
-## Файлы
+## License
 
-- `index.html` — исходная игра с интерфейсом входа, списком игроков, чатом и отрисовкой сетевых персонажей.
-- `server.js` — HTTP и WebSocket сервер на встроенных модулях Node.js.
-- `shadow-duel/` — клиент, сервер комнат, игровая логика и ресурсы SHADOW DUEL. Уведомления о лицензиях находятся в `shadow-duel/ASSET_LICENSES.md`.
-- `render.yaml` — настройки бесплатного веб-сервиса Render.
-- `.gitignore` — исключает локальные зависимости, логи и секреты.
-- `nizhniy-gorod-original-backup.html` — резервная копия исходного HTML до изменений.
+The original game code is available under the [MIT License](LICENSE) © 2026 styraczka-pixel. See [asset credits and redistribution terms](shadow-duel/ASSET_LICENSES.md) for SHADOW DUEL artwork, audio, fonts and third-party libraries.
