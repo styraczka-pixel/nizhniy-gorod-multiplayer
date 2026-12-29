@@ -4,7 +4,8 @@
   "private": true,
   "description": "Браузерная игра «Нижний город» с сервером WebSocket",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test.mjs"
   },
   "engines": {
     "node": ">=18"
