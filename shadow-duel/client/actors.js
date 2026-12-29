@@ -77,36 +77,100 @@ const RIGHT=[.040,-.051,.053];
 // Fictional sculptural props: each sealed solid is art, not a foldable
 // mechanism, explosive device or physical design. Motifs are deliberately
 // abstract (collector's wing emblem and geometric event orb).
+/*
+ * Procedural art finishes. These textures contain only generic marks of
+ * light, color and wear, with no markings from any real object. All channels
+ * are tiled color / roughness / normal data for the game renderer.
+ */
+const ornamentMaps=new Map();
+function ornamentFinish(kind){
+ if(ornamentMaps.has(kind))return ornamentMaps.get(kind);
+ const N=160,count=N*N,pattern=new Float32Array(count),patina=new Float32Array(count),lines=new Float32Array(count);
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){const i=y*N+x,u=x/N,v=y/N,cloud=noise(u,v,6,171)*.65+noise(u,v,15,37)*.35,n=hash(x,y,142),streak=hash(Math.floor(y/1.35),0,99);
+  const a=kind==='metal'?.5+.5*Math.sin(v*TAU*63+.6*cloud):kind==='grain'?noise(u,v,32,14):(.5+.5*Math.sin((u+v*.1)*TAU*26));
+  const scar=hash(Math.floor(x/11),Math.floor(y/2),71)>.971&&n>.44?1:0;
+  pattern[i]=.6*cloud+.23*a+.17*n;patina[i]=cloud;lines[i]=kind==='metal'?.58*streak+.32*a+.10*scar:kind==='grain'?.65*a+.35*n:.35*a+.65*cloud;
+ }
+ const col=new Uint8Array(count*4),rough=new Uint8Array(count*4),normal=new Uint8Array(count*4);
+ const get=(x,y)=>pattern[((y+N)%N)*N+(x+N)%N];
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+  const i=y*N+x,j=i*4,cloud=patina[i],line=lines[i],m=pattern[i];
+  const base=(kind==='metal'?.80:kind==='grain'?.78:.74)+m*.15+line*.05;
+  col[j]=Math.round(255*base);col[j+1]=Math.round(255*base*(.993+.013*cloud));col[j+2]=Math.round(255*base*(.987+.02*cloud));col[j+3]=255;
+  const r=Math.round(255*clamp((kind==='metal'?.61:.82)+(cloud-.5)*.24+(line-.5)*.11,.25,1));
+  rough[j]=rough[j+1]=rough[j+2]=r;rough[j+3]=255;
+  const strength=kind==='metal'?.19:.33,n=V((get(x-1,y)-get(x+1,y))*strength,(get(x,y-1)-get(x,y+1))*strength,1).normalize();
+  normal[j]=Math.round(127.5*(1+n.x));normal[j+1]=Math.round(127.5*(1+n.y));normal[j+2]=Math.round(127.5*(1+n.z));normal[j+3]=255;
+ }
+ function tex(bytes,name,srgb=false){const t=new T.DataTexture(bytes,N,N,T.RGBAFormat);t.name='art finish '+kind+' '+name;t.wrapS=t.wrapT=T.RepeatWrapping;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.generateMipmaps=true;t.anisotropy=4;t.needsUpdate=true;if(srgb)t.colorSpace=T.SRGBColorSpace;return t}
+ const value={color:tex(col,'color',true),rough:tex(rough,'roughness'),normal:tex(normal,'normal')};ornamentMaps.set(kind,value);return value;
+}
+function artMaterial(name,color,rough,metal,finish='metal'){
+ const m=mat('ornament / '+name,color,rough,metal);
+ if(!m.userData.artFinish){const maps=ornamentFinish(finish);m.map=maps.color;m.roughnessMap=maps.rough;m.normalMap=maps.normal;m.normalScale.set(.27,.27);m.userData.artFinish=finish;m.needsUpdate=true}
+ return m;
+}
+// Generously rounded 2D game-art paths, used exclusively for this sealed
+// ornamental sculpture, with fine curved shading along the visible relief.
+function sculptProfile(p,m,path,t,b,x=0){
+ const sh=new T.Shape();for(const [op,...coords] of path){if(op==='M')sh.moveTo(...coords);else if(op==='Q')sh.quadraticCurveTo(...coords);else if(op==='C')sh.bezierCurveTo(...coords);else sh.lineTo(...coords)}sh.closePath();
+ const g=new T.ExtrudeGeometry(sh,{depth:t,bevelEnabled:b>0,bevelThickness:b*.55,bevelSize:b,bevelSegments:3,curveSegments:9});g.translate(0,0,-t*.5);g.rotateY(PI/2);return add(p,g,m,x);
+}
+function profileRibbon(p,m,a,z,y,w,len,x){const path=[['M',a,y],['Q',a-.005,y+w*.5,a+.005,y+w],['L',z-.008,y+w],['Q',z,y+w,z,y+w*.5],['Q',z,y,z-.008,y],['L',a+.005,y]];return sculptProfile(p,m,path,len,.0011,x)}
+// Artistic embossed shields on a fictional sealed token. Curves form a
+// visual-only, continuous exterior and do not describe component construction.
+function orbTile(p,m,around,lat,rx,ry,rz,cy,halfW,halfH,bulge=.002){
+ const rows=6,cols=8,positions=[],uv=[],ix=[];
+ for(let j=0;j<=rows;j++){const v=j/rows,mv=v*2-1;
+  for(let i=0;i<=cols;i++){const u=i/cols,mu=u*2-1;
+   const theta=around+mu*halfW*(.92+.08*Math.cos(mv*PI*.5)),phi=lat+mv*halfH;
+   const edge=Math.min(1,(1-Math.abs(mu))*4,(1-Math.abs(mv))*4),r=1+bulge*edge;
+   positions.push((rx*r)*Math.cos(phi)*Math.sin(theta),cy+(ry*r)*Math.sin(phi),(rz*r)*Math.cos(phi)*Math.cos(theta));uv.push(u,v);
+   if(i<cols&&j<rows){const k=j*(cols+1)+i;ix.push(k,k+1,k+cols+1,k+1,k+cols+2,k+cols+1)}
+  }}
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(ix);g.computeVertexNormals();add(p,g,m);
+}
+
 function specialProp(type){
- const p=group(null,type+' / sealed ornamental game prop'),{black,edge,steel,rubber,gold,lens,glint}=fixed();
- const muted=mat('ornamental amber enamel',0x99774a,.38,.31),ceramic=mat('ornamental obsidian shell',0x343b40,.63,.24),
-       accent=mat('ornamental jade inlay',0x527e7f,.32,.30);
+ const p=group(null,type+' / sealed ornamental game prop');
  if(type==='knife'){
-  // Fused gallery prop: long swept wing, two decorative metallic relief
-  // strips on a single sealed grip. No moving joints or functional assembly.
-  const satin=mat('ornamental satin tungsten',0x535f64,.42,.48),smoke=mat('ornamental smoke steel',0x313b42,.46,.38),
-        silver=mat('ornamental cool highlight',0xadb5b7,.33,.41),verdigris=mat('ornamental dusky teal',0x537b83,.40,.30);
-  profile(p,silver,[[-.156,-.024],[-.166,-.009],[-.155,.020],[.026,.022],[.066,.034],[.13,.061],[.203,.049],[.270,.022],[.283,.009],[.267,-.006],[.193,-.014],[.077,-.017],[.030,-.030],[-.149,-.033]],.023,.005);
-  profile(p,black,[[-.173,-.030],[-.179,-.014],[-.177,.022],[-.161,.031],[.025,.036],[.061,.019],[.059,-.023],[.026,-.036],[-.163,-.036]],.047,.005);
-  // The permanent dark spine between two raised strips reads as a stylized
-  // butterfly-themed split color motif in profile and at shallow angles.
+  const pewter=artMaterial('softly brushed pewter',0x9ba5a9,.69,.66,'metal'),gloss=artMaterial('satin silver reflection',0xb7bdbd,.56,.63,'metal'),
+        oxide=artMaterial('deep oxidized alloy',0x252c31,.78,.28,'grain'),slate=artMaterial('blue black satin alloy',0x454d50,.74,.47,'metal'),
+        gunmetal=artMaterial('weathered neutral alloy',0x606465,.70,.47,'metal'),recess=artMaterial('dark relief enamel',0x1d2426,.91,.08,'grain'),trace=artMaterial('patina graphic',0x777a76,.75,.3,'metal');
+  // The stylized ornament is a single fixed visual form, with gentle sweeping
+  // curves, a softened tip and two contrasting relief bands. No moving parts.
+  sculptProfile(p,pewter,[['M',-.153,-.019],['Q',-.164,-.004,-.154,.013],['L',.041,.016],['C',.085,.025,.153,.045,.234,.038],['C',.293,.035,.347,.021,.394,.004],['Q',.402,.000,.391,-.006],['C',.345,-.019,.277,-.022,.222,-.023],['L',.046,-.024],['L',-.148,-.025]],.016,.0026);
+  // Slim permanent dark silhouette, sculpted to wrap the whole decoration.
+  sculptProfile(p,oxide,[['M',-.179,-.022],['Q',-.187,0,-.179,.021],['Q',-.175,.027,-.161,.028],['L',.027,.028],['Q',.052,.025,.055,.013],['L',.055,-.015],['Q',.052,-.026,.028,-.030],['L',-.163,-.030],['Q',-.177,-.027,-.179,-.022]],.035,.0033);
   for(const s of [-1,1]){
-    profile(p,satin,[[-.163,.006],[-.169,.020],[-.150,.029],[.014,.030],[.043,.022],[.047,.008],[.018,.004],[-.154,.003]],.006,.002,s*.025);
-    profile(p,smoke,[[-.163,-.031],[-.171,-.018],[-.157,-.006],[.022,-.006],[.044,-.010],[.045,-.022],[.021,-.030],[-.147,-.032]],.006,.002,s*.025);
-    profile(p,silver,[[-.151,.020],[-.136,.024],[.009,.025],[.025,.017],[.007,.014],[-.147,.014]],.002,.001,s*.030);
-    profile(p,verdigris,[[-.150,-.023],[-.136,-.013],[.003,-.012],[.025,-.018],[.006,-.023],[-.145,-.027]],.002,.001,s*.030);
-    profile(p,smoke,[[.061,.005],[.118,.040],[.192,.037],[.249,.017],[.246,.011],[.183,.002],[.078,-.004]],.003,.002,s*.015);
-    profile(p,verdigris,[[.079,.011],[.130,.032],[.196,.024],[.226,.016],[.170,.009],[.091,.001]],.0018,.001,s*.017);
-    // Small enamel diagonal strokes are paint-like relief, not hardware.
-    for(let i=0;i<5;i++){const z=.132-i*.028,ln=band(p,ceramic,s*.030,-.019,z,.002,.006,.010,.001);ln.rotation.x=.52}
+    // Contrasting split relief stripes: upper weathered alloy, lower darker satin.
+    sculptProfile(p,gunmetal,[['M',-.167,.005],['Q',-.175,.014,-.161,.023],['L',.019,.023],['Q',.043,.021,.045,.012],['Q',.045,.007,.032,.006],['L',-.160,.004]],.006,.002,s*.0192);
+    sculptProfile(p,slate,[['M',-.168,-.024],['Q',-.176,-.018,-.165,-.006],['L',.022,-.006],['Q',.044,-.008,.044,-.016],['Q',.042,-.024,.018,-.025],['L',-.157,-.026]],.006,.002,s*.0192);
+    // Ink-like long recesses read as two independent decorative relief fields.
+    profileRibbon(p,recess,-.151,.019,.008,.010,.0017,s*.0240);
+    profileRibbon(p,recess,-.151,.019,-.020,.010,.0017,s*.0240);
+    // Restrained thin raised strokes add highlight and break up the surface.
+    profileRibbon(p,trace,-.143,.004,.016,.0022,.001,s*.0250);
+    for(let i=0;i<5;i++){const z=.132-i*.029,ln=band(p,trace,s*.025,-.016,z,.001,.0025,.010,.001);ln.rotation.x=.50}
+    sculptProfile(p,gloss,[['M',.074,.020],['C',.148,.033,.195,.037,.247,.030],['C',.301,.027,.350,.014,.377,.006],['Q',.366,.003,.349,.007],['C',.294,.014,.231,.016,.183,.017],['Q',.121,.017,.074,.020]],.0015,.0006,s*.0094);
+    // A very fine engraved swoop in a different artistic sheen, not a feature
+    // of any real implement or an engineered sharp edge.
+    sculptProfile(p,gunmetal,[['M',.087,-.004],['C',.159,.006,.235,.011,.323,.004],['C',.258,.000,.18,-.006,.111,-.011],['Q',.090,-.013,.087,-.004]],.0015,.0006,s*.0094);
   }
  }else{
-  // Closed, stylized dodecahedral event token. No real mechanism or parts.
-  const body=add(p,new T.IcosahedronGeometry(.066,1),ceramic,0,.020,0);body.scale.set(1,.93,1);body.rotation.set(.16,.3,.2);
-  const middle=add(p,new T.TorusGeometry(.062,.007,7,32),muted,0,.02,0);middle.rotation.x=PI*.5;
-  for(let i=0;i<5;i++){const a=i/5*TAU,r=.045;const small=add(p,new T.OctahedronGeometry(.024,0),accent,Math.cos(a)*r,.033,Math.sin(a)*r);small.scale.set(.67,1,.65);small.rotation.y=-a}
-  const top=add(p,new T.DodecahedronGeometry(.029,0),steel,0,.068,0);top.scale.set(1,.36,1);
-  add(p,new T.IcosahedronGeometry(.014,1),mat('orb center',0x8dd3ca,.36,.1),0,.081,0);
+  const deep=artMaterial('token deep graffito',0x252c2e,.92,.11,'grain'),plateA=artMaterial('token weathered graphite',0x454c4e,.9,.13,'grain'),
+        plateB=artMaterial('token grey basalt',0x51585a,.87,.14,'grain'),plateC=artMaterial('token charred slate',0x3e4547,.86,.15,'grain'),
+        glow=artMaterial('token muted amber enamel',0x9e7139,.73,.11,'fine'),badge=artMaterial('token cool badge',0x759795,.67,.10,'fine');
+  // Fully sealed ovoid fantasy token. Dark substrate plus varied broad curved
+  // relief tile graphics, intentionally unlike the parts of a real device.
+  const body=add(p,new T.SphereGeometry(1,32,20),deep,0,.020,0);body.scale.set(.061,.079,.061);
+  const plates=[plateA,plateB,plateC];
+  for(let belt=0;belt<3;belt++){const lat=[-.75,0,.75][belt],count=belt===1?7:5,hw=PI/count-.035,hh=belt===1?.37:.335;
+   for(let i=0;i<count;i++){const a=i/count*TAU+(belt%2)*.34,m=plates[(i+belt)%plates.length];orbTile(p,m,a,lat,.063,.081,.063,.020,hw,hh,.029)}}
+  // A small interrupted graphic accent and inset badge, without functional
+  // features, readable even in the preview camera.
+  for(let i=0;i<4;i++){const a=i/4*TAU+.15;orbTile(p,glow,a,-.37,.0638,.082,.0638,.020,.30,.043,.017)}
+  const badgeMesh=ellipse(p,badge,0,.098,0,.016,.0045,.016);badgeMesh.rotation.y=.27;
  }
  return bake(p,true)
 }
@@ -335,8 +399,8 @@ function farGeometry(camo,type){const key='cast-far/'+camo+'/'+type;return unit(
  sector(1,'plate',[[.171,.116,.111,0,.006],[.192,.128,.126,0,.008],[.242,.115,.115,0,.010],[.280,.08,.08,0,.009],[.304,.02,.02]]);
  part(1,'visor',0,.154,-.105,.101,.027,.026);if(camo==='ghillie'){part(0,'fabric',-.185,.369,.025,.071,.104,.116);part(0,'fabric',.185,.369,.025,.071,.104,.116);part(1,'rig',0,.228,.045,.134,.112,.116)}
  // External game silhouettes only; the rear and front massing differ at distance too.
- if(type==='knife'){side(2,'metal',[[-.166,-.028],[-.166,.021],[.02,.028],[.13,.061],[.28,.01],[.20,-.014],[.03,-.030]],.028);side(2,'black',[[-.17,-.036],[-.17,.03],[.025,.036],[.059,-.027]],.047);side(2,'#66757c',[[-.166,.005],[-.16,.025],[.012,.03],[.046,.008]],.053);side(2,'#45636a',[[-.166,-.031],[-.166,-.008],[.02,-.006],[.045,-.025]],.053)}
- else if(type==='grenade'){part(2,'metal',0,.02,0,.066,.060,.066);part(2,'#648d8b',0,.068,0,.024,.016,.024)}
+ if(type==='knife'){side(2,'metal',[[-.166,-.028],[-.166,.021],[.02,.028],[.13,.048],[.39,.006],[.22,-.023],[.03,-.030]],.028);side(2,'black',[[-.17,-.036],[-.17,.03],[.025,.036],[.059,-.027]],.047);side(2,'#66757c',[[-.166,.005],[-.16,.025],[.012,.03],[.046,.008]],.053);side(2,'#45636a',[[-.166,-.031],[-.166,-.008],[.02,-.006],[.045,-.025]],.053)}
+ else if(type==='grenade'){part(2,'metal',0,.02,0,.062,.079,.062);part(2,'#789b98',0,.096,0,.016,.006,.016)}
  else if(type==='sidearm'){side(2,'metal',[[-.061,.055],[-.046,.125],[.18,.124],[.222,.103],[.214,.062],[.03,.041]],.051);side(2,'rubber',[[-.045,.067],[.038,.052],[.012,-.072],[-.051,-.071]],.041)}
  else {const scope=type==='scope',end=scope?.642:.506;side(2,scope?'olive':'wood',[[scope?-.288:-.25,.011],[scope?-.277:-.243,.112],[-.204,.118],[-.07,.084],[.132,.123],[.30,.117],[.310,.074],[.070,.043],[-.039,.044],[-.172,.046]],.061);
   side(2,scope?'olive':'black',[[-.065,.047],[-.045,.132],[.125,.132],[.153,.070],[.022,.043],[-.020,-.062],[-.048,-.057]],.059);bx(2,'black',0,.103,-(.29+end)/2,.031,.034,end-.29);
@@ -364,7 +428,7 @@ function flare(){const root=group(null,'cosmetic flash'),mk=(color,opacity)=>new
 }
 function recolor(p,c){p.traverse(o=>{if(o.isMesh&&o.material && !Array.isArray(o.material)){const role=o.material.userData.wardrobe;if(role)o.material=cloth(c,role)}})}
 function baseRig(group,type,camo){const origin=group,kit=groupFn(group,'kit pivot'),fx=flare();kit.add(fx);
- const r={group,origin,type,kit,fx,weapon:'',model:null,camo:normalizeCamo(camo),time:0,gait:0,walk:0,run:0,aim:0,low:0,flat:0,lean:0,dead:0,jump:0,kick:0,flash:0,count:null,throwCount:null,throwPrevious:0,throwClock:0,throwGesture:0,specialGesture:0,selected:'rifle',ready:false,pending:null,swap:0,reloadPrev:0,reloadTotal:1,reload:0,pitch:0,yawRate:0,pitchRate:0,next:0,swayX:0,swayY:0,lastYaw:null,lastPitch:null,distance:0,wall:0};
+ const r={group,origin,type,kit,fx,weapon:'',model:null,camo:normalizeCamo(camo),time:0,gait:0,walk:0,run:0,aim:0,low:0,flat:0,lean:0,dead:0,jump:0,kick:0,flash:0,count:null,throwCount:null,throwPrevious:0,throwClock:0,throwGesture:0,specialGesture:0,orbAim:0,orbWanted:false,orbTransition:0,inspectLevel:0,inspectClock:0,inspectPrevious:false,inspectCount:null,idleClock:0,lastInspect:0,selected:'rifle',ready:false,pending:null,swap:0,reloadPrev:0,reloadTotal:1,reload:0,pitch:0,yawRate:0,pitchRate:0,next:0,swayX:0,swayY:0,lastYaw:null,lastPitch:null,distance:0,wall:0};
  record.set(group,r);group.userData.visualType=type;return r;
 }
 const groupFn=group;
@@ -395,19 +459,31 @@ function common(r,s,dt){dt=Number.isFinite(dt)?clamp(dt,0,.1):1/60;const instant
  if(Number.isFinite(tc))r.throwCount=tc;r.throwPrevious=tl;
  r.throwClock=Math.max(0,r.throwClock-dt);
  r.throwGesture=r.throwClock>0?Math.sin(PI*(1-r.throwClock/.58)):0;
- if(r.throwClock>.16){if(r.weapon!=='grenade')setWeapon(r.group,'grenade',true)}
- else {const wanted=r.selected;
+ const aimOrb=!!(s.grenadeAim??s.orbAim??s.grenadeReady??false)&&s.alive!==false;
+ r.orbAim=f(r.orbAim,+aimOrb,12);
+ const wantsOrb=(aimOrb||r.throwClock>.16||r.selected==='grenade')&&s.alive!==false;
+ if(wantsOrb!==r.orbWanted){r.orbWanted=wantsOrb;r.orbTransition=.24;r.pending=null;r.swap=0}
+ r.orbTransition=Math.max(0,r.orbTransition-dt);
+ // The item change happens under a short lowered-camera art transition,
+ // with the selection retained independently from the displayed prop.
+ if((r.throwClock>.16||instant||r.orbTransition<=.12)&&wantsOrb){if(r.weapon!=='grenade')setWeapon(r.group,'grenade',true)}
+ else if(!wantsOrb&&r.orbTransition<=.12){const wanted=r.selected;
   if((instant||r.weapon==='grenade')&&wanted!==r.weapon){setWeapon(r.group,wanted);r.pending=null;r.swap=0}
   else if(wanted!==r.weapon&&wanted!==r.pending){r.pending=wanted;r.swap=.28}
   if(r.pending&&wanted===r.weapon&&r.swap>.14){r.pending=null;r.swap=0}
   r.swap=Math.max(0,r.swap-dt);if(r.pending&&r.swap<=.14){setWeapon(r.group,r.pending);r.pending=null}}
 
- r.drop=r.swap?Math.sin(PI*(1-r.swap/.28)):0;r.time+=dt;
+ r.drop=Math.max(r.swap?Math.sin(PI*(1-r.swap/.28)):0,r.orbTransition?Math.sin(PI*(1-r.orbTransition/.24))*.62:0);r.time+=dt;
  let speed=Number.isFinite(s.speed)?s.speed:Math.hypot(s.vx||0,s.vz||0);if(s.moving&&speed<.1)speed=2.3;const intensity=clamp(speed/2.5,0,1.3);
  r.walk=f(r.walk,intensity,9);r.run=f(r.run,+!!(s.run||s.sprint),8);const stance=s.stance??(s.prone?'prone':s.crouch?'crouch':'stand');
  r.low=f(r.low,+(stance==='crouch'),10);r.flat=f(r.flat,+(stance==='prone'),8);r.dead=f(r.dead,+(s.alive===false||s.dead===true),5);r.jump=f(r.jump,+(s.grounded===false),8);
- r.aim=f(r.aim,+(r.weapon!=='knife'&&r.weapon!=='grenade'&&!(r.throwClock>0)&&!!(s.aim??s.aiming)),13);r.lean=f(r.lean,clamp(s.lean||0,-1,1),10);
+ r.aim=f(r.aim,+(r.weapon!=='knife'&&r.weapon!=='grenade'&&!(r.throwClock>0)&&!aimOrb&&!!(s.aim??s.aiming)),13);r.lean=f(r.lean,clamp(s.lean||0,-1,1),10);
  r.pitch=f(r.pitch,clamp(Number(s.pitch)||0,-1.13,1.13),15);
+ const inspect=!!s.inspect,ic=Number(s.inspectCount),inspectEdge=(inspect&&!r.inspectPrevious)||(Number.isFinite(ic)&&r.inspectCount!==null&&ic>r.inspectCount);
+ r.inspectPrevious=inspect;if(Number.isFinite(ic))r.inspectCount=ic;
+ if(r.weapon==='knife'&&r.walk<.08&&r.specialGesture<=0&&r.throwClock<=0){r.idleClock+=dt;if(inspectEdge||r.idleClock>9.2){r.inspectClock=.94;r.idleClock=0}}
+ else {r.idleClock=0;r.inspectClock=0}
+ r.inspectClock=Math.max(0,r.inspectClock-dt);r.inspectLevel=r.inspectClock?Math.pow(Math.sin(PI*r.inspectClock/.94),2):0;
  r.gait+=dt*(r.walk>.016?(4.8+Math.min(5,speed)*1.05)*Math.min(1,r.walk*2.7):0);
  const left=Number(s.reloadLeft) || 0;if(left>0&&(r.reloadPrev<=0||left-r.reloadPrev>.2))r.reloadTotal=Math.max(.15,left);r.reloadPrev=left;
  const prog=left>0?sat(1-left/r.reloadTotal):0,rw=left>0?Math.pow(Math.max(0,Math.sin(PI*prog)),.75):(s.reload||s.reloading)?1:0;
@@ -426,9 +502,9 @@ function handGoal(r,side,target){
  const w=r.weapon;
  if(side<0&&(w==='knife'||w==='grenade')){
   if(r.type==='actor')return worldBody(r,target,-.245,.19,-.15);
-  return target.set(-.19,-.276,-.322);
+  return target.set(-.194,-.225-.021*r.run,-.335);
  }
- target.fromArray(side>0?RIGHT:GRIPS[w].left);
+ target.fromArray(side>0?(w==='knife'?[.036,-.048,.107]:w==='grenade'?[.040,-.051,.066]:RIGHT):GRIPS[w].left);
  if(side<0&&r.reload>0){const t=r.reload;target.x=mix(target.x,-.132,t);target.y=mix(target.y,-.039,t);target.z=mix(target.z,-.047,t)}
  return target.applyQuaternion(r.kit.quaternion).add(r.kit.position);
 }
@@ -494,7 +570,7 @@ export function updateActor(obj,s={},dt=1/60){const r=record.get(obj);if(!r||r.t
  r.kit.position.y+=r.pitch*.153*(1-flat*.66)-r.drop*.082;r.kit.rotation.set(r.pitch*.79*(1-flat*.60)+.035+aim*.014-.12*run+r.kick*.096-.22*r.drop,.066-.12*run+.11*r.reload,-.034-r.reload*.26+r.lean*-.106,'YXZ');
  if(r.weapon==='knife'||r.weapon==='grenade'){
   const gesture=r.weapon==='knife'&&r.specialGesture?Math.sin(PI*r.specialGesture/.32):r.throwGesture;
-  r.kit.position.x+=.035+gesture*.065;r.kit.position.y+=.045+gesture*.070;r.kit.position.z+=.071+gesture*.032;
+  r.kit.position.x+=.035+gesture*.065-(r.weapon==='grenade'?.038*r.orbAim:0);r.kit.position.y+=.045+gesture*.070+(r.weapon==='grenade'?.064*r.orbAim:0);r.kit.position.z+=.071+gesture*.032;
   r.kit.rotateZ((r.weapon==='knife'?-.34:.15)+(r.weapon==='knife'?-1.07:.47)*gesture);
   r.kit.rotateX(.12+gesture*.23);
  }
@@ -526,12 +602,14 @@ export function updateViewModel(obj,s={},dt=1/60){const r=record.get(obj);if(!r|
  r.kit.rotation.set(mix(.014,0,aim)+r.kick*(sidearm?.156:.098)-.220*r.drop+run*.058-r.pitchRate*.010*mot-r.wall*.31,-.005+.097*(1-aim)+r.reload*.25+run*.22+r.yawRate*.018*mot,-.025*(1-aim)+r.reload*.60-run*.235+r.wall*.115-r.lean*.047,'YXZ');
  if(special){
   const gesture=r.weapon==='knife'&&r.specialGesture?Math.sin(PI*r.specialGesture/.32):r.throwGesture;
-  r.kit.position.x+=.045+(r.weapon==='knife'?-.13:-.015)*gesture;
-  r.kit.position.y+=.043+gesture*.058;r.kit.position.z+=.015+gesture*.028;
+  const knife=r.weapon==='knife',inspect=knife?r.inspectLevel:0,ready=knife?0:r.orbAim;
+  r.kit.position.x+=(knife?.017:.035)+(knife?-.095:-.04)*gesture-.060*inspect-.061*ready;
+  r.kit.position.y+=(knife?.050:.046)+gesture*.035+.016*inspect+.029*ready;r.kit.position.z+=(knife?-.030:-.010)+gesture*.016-.018*ready;
   // Circular palette flourish using a rigid decorative prop.
-  r.kit.rotateZ((r.weapon==='knife'?-.56:.24)+(r.weapon==='knife'?-.79:.63)*gesture);
-  if(r.weapon==='knife')r.kit.rotateY(.88-.24*gesture);
-  r.kit.rotateX(.09+gesture*.34);
+  r.kit.rotateZ((knife?-.46:.14)+(knife?-.62:.49)*gesture+.23*inspect-.17*ready);
+  if(knife)r.kit.rotateY(.69-.15*gesture+.36*inspect);
+  else r.kit.rotateY(-.17*ready);
+  r.kit.rotateX(.06+gesture*.26-.18*inspect+.04*ready);
  }
  fitKit(r,true);for(const arm of r.arms){const sign=arm.side;
   cameraShoulder(r,sign,A);
@@ -543,7 +621,7 @@ export function updateViewModel(obj,s={},dt=1/60){const r=record.get(obj);if(!r|
  return obj;
 }
 /** Read-only art QA information; useful for detecting stretched or detached wrists in animations. */
-export function visualDiagnostics(obj){const r=record.get(obj);if(!r)return null;return {type:r.type,weapon:r.weapon,selectedWeapon:r.selected,camo:r.camo,aim:r.aim,specialGesture:r.specialGesture,throwGesture:r.throwGesture,armReachError:r.arms.map(a=>a.reachError),wristRadians:r.arms.map(a=>a.wristAngle||0),legReachError:r.legs?.map(a=>a.reachError)||[],pose:{crouch:r.low,prone:r.flat,dead:r.dead},flash:r.fx.visible}}
+export function visualDiagnostics(obj){const r=record.get(obj);if(!r)return null;return {type:r.type,weapon:r.weapon,selectedWeapon:r.selected,camo:r.camo,aim:r.aim,specialGesture:r.specialGesture,throwGesture:r.throwGesture,orbAim:r.orbAim,inspectLevel:r.inspectLevel,armReachError:r.arms.map(a=>a.reachError),wristRadians:r.arms.map(a=>a.wristAngle||0),legReachError:r.legs?.map(a=>a.reachError)||[],pose:{crouch:r.low,prone:r.flat,dead:r.dead},flash:r.fx.visible}}
 export function mountScopeOverlay(container){if(!container?.ownerDocument) return {update(){},dispose(){}};
  const doc=container.ownerDocument,el=doc.createElement('div');el.setAttribute('aria-hidden','true');el.dataset.shadowDuelScope='';el.style.cssText='display:none;pointer-events:none;position:absolute;inset:0;overflow:hidden;place-items:center;z-index:5;';const glass=doc.createElement('div');glass.style.cssText='position:relative;width:min(78vw,78vh);height:min(78vw,78vh);border-radius:50%;border:5px solid #141b1d;box-sizing:border-box;box-shadow:0 0 0 100vmax #101518,inset 0 0 3px 4px #000b,inset 0 0 35px 2px #121e2388;';el.appendChild(glass);
  const ns='http://www.w3.org/2000/svg',svg=doc.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 200 200');svg.style.cssText='display:block;width:100%;height:100%;';const line=(x1,y1,x2,y2,w)=>{const a=doc.createElementNS(ns,'line');for(const [k,v] of Object.entries({x1,y1,x2,y2,'stroke-width':w,stroke:'#222a2c'}))a.setAttribute(k,String(v));svg.append(a)};
@@ -557,5 +635,5 @@ export function disposeVisual(obj){const r=record.get(obj);obj?.removeFromParent
  obj.clear();record.delete(r.group);if(r.actorRig)record.delete(r.actorRig);
 }
 // Optional final application teardown. Shared art stays cached across menu/loadout swaps.
-export function disposeVisualAssets(){const geos=new Set(primitives.values());for(const g of cache.values())g.traverse(o=>{if(o.isMesh)geos.add(o.geometry)});for(const g of geos)g.dispose();for(const m of wardrobe.values()){m.map?.dispose();m.dispose()}for(const m of surface.values())m.dispose();for(const t of microMaps.values())t.dispose();microMaps.clear();cache.clear();primitives.clear();wardrobe.clear();surface.clear()}
+export function disposeVisualAssets(){const geos=new Set(primitives.values());for(const g of cache.values())g.traverse(o=>{if(o.isMesh)geos.add(o.geometry)});for(const g of geos)g.dispose();for(const m of wardrobe.values()){m.map?.dispose();m.dispose()}for(const m of surface.values())m.dispose();for(const t of microMaps.values())t.dispose();microMaps.clear();for(const set of ornamentMaps.values())for(const t of Object.values(set))t.dispose();ornamentMaps.clear();cache.clear();primitives.clear();wardrobe.clear();surface.clear()}
 export const dispose=disposeVisual;

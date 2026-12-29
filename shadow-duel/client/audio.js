@@ -35,12 +35,13 @@ export function normalizeSettings(next={},prev=AUDIO_DEFAULTS){
 }
 export function surfaceKey(raw){const s=clean(worldMaterials.get(raw)??raw);if(/steel|metal|grate|grating|iron|rail|sheet|alumin|paint|tread|rust/.test(s))return 'metal';if(/glass|shard/.test(s))return 'glass';if(/wood|timber|plank|crate|board|bark/.test(s))return 'wood';if(/shallowwater|water|puddle|liquid/.test(s))return 'water';if(/mud|swamp|wetdirt/.test(s))return 'mud';if(/grass|leaves|foliage|moss/.test(s))return 'grass';if(/soil|dirt|earth|gravel|sand|ground/.test(s))return 'soil';return 'concrete';}
 export function weaponCue(raw){const s=clean(raw);if(s==='4'||/knife|butterfly|flip/.test(s))return 'flip';if(s==='2'||/awm|awp|scope|heavy|long|sniper|ram/.test(s))return 'ram';if(s==='3'||/glock|sidearm|pistol|slate|compact/.test(s))return 'slate';return 'arc';}
-const tx={shot:'fire',shoot:'fire',gunshot:'fire',equip:'switch',swap:'switch',dryfire:'empty',eject:'casing',shell:'casing',whizz:'passby',whiz:'passby',ricochet:'impact',step:'footstep',jumped:'jump',landing:'land',damage:'hurt',eliminate:'hit',confirm:'select',click:'select',hover:'ui',navigation:'ui',cancel:'back',roundstart:'round',roundend:'round',matchstart:'start',matchend:'round',roundwin:'win',victory:'win',defeat:'lose',roundloss:'lose',metalcreak:'creak',leaves:'rustle',fabricmovement:'fabric',equipment:'gear',glassbreak:'glass',breathing:'breath',manipulate:'mechanical',mag:'magazine',prone:'crawl',crouch:'fabric',reloadstart:'reload',knifeswing:'flip',knifeinspect:'twirl',knifeequip:'twirl',grenadethrow:'release',grenadebounce:'pebble',grenadeburst:'veil'};
+const tx={shot:'fire',shoot:'fire',gunshot:'fire',equip:'switch',swap:'switch',dryfire:'empty',eject:'casing',shell:'casing',whizz:'passby',whiz:'passby',ricochet:'impact',step:'footstep',jumped:'jump',landing:'land',damage:'hurt',eliminate:'hit',confirm:'select',click:'select',hover:'ui',navigation:'ui',cancel:'back',roundstart:'round',roundend:'round',matchstart:'start',matchend:'round',roundwin:'win',victory:'win',defeat:'lose',roundloss:'lose',metalcreak:'creak',leaves:'rustle',fabricmovement:'fabric',equipment:'gear',glassbreak:'glass',breathing:'breath',manipulate:'mechanical',mag:'magazine',prone:'crawl',crouch:'fabric',reloadstart:'reload',knifeswing:'flip',knifeinspect:'ornament',knifeequip:'twirl',grenadethrow:'release',grenadebounce:'pebble',grenadeburst:'veil',grenadeaim:'focus',grenadeselect:'focus',grenadecancel:'dismiss'};
 const defs={
   fire:['weapon',.82,5],reload:['weapon',.46,3],switch:['weapon',.36,2],empty:['weapon',.38,2],magazine:['weapon',.43,2],mechanical:['weapon',.36,2],casing:['weapon',.20,1],passby:['weapon',.46,4],impact:['weapon',.46,3],
-  flip:['weapon',.28,3],twirl:['weapon',.20,2],release:['weapon',.22,2],pebble:['weapon',.24,2],veil:['weapon',.41,4],
+  flip:['weapon',.28,3],twirl:['weapon',.20,2],ornament:['weapon',.19,2],release:['weapon',.22,2],pebble:['weapon',.24,2],veil:['weapon',.64,4],
   footstep:['footstep',.46,3],crawl:['footstep',.31,2],jump:['character',.39,3],land:['footstep',.53,4],gear:['character',.22,1],fabric:['character',.28,1],breath:['character',.22,2],hurt:['character',.54,5],hit:['interface',.40,5],
   glass:['environment',.48,3],rustle:['environment',.32,1],creak:['environment',.37,1],bird:['environment',.39,1],debris:['environment',.33,1],drip:['environment',.40,1],door:['environment',.48,3],
+  focus:['interface',.26,3],dismiss:['interface',.22,3],
   ui:['interface',.32,2],select:['interface',.43,3],back:['interface',.36,3],error:['interface',.42,3],countdown:['interface',.48,4],start:['interface',.53,4],round:['interface',.44,4],win:['interface',.52,4],lose:['interface',.45,4]
 };
 // Map existing presentation events to sound only. This never changes the game state.
@@ -56,6 +57,7 @@ export function gameAudioCue(event,state,localId){
     case 'reload':return ['reload',{...o,weapon}];
     case 'equip':return [weaponCue(weapon??e.slot)==='flip'?'knifeEquip':'switch',{...o,weapon}];
     case 'knifeInspect':return ['knifeInspect',{...o,detail:false}];
+    case 'grenadeAim':if(!local)return null;if(e.reason==='selected')return ['grenadeAim',{detail:false}];if(e.reason==='cancelled')return ['grenadeCancel',{detail:false}];return null;
     case 'grenadeThrow':return ['grenadeThrow',{...o,detail:false}];
     case 'grenadeBounce':case 'grenadeBurst':{const point=vec(e.at);return point?[e.type,{position:point,detail:false}]:null;}
     case 'step':return ['footstep',{...o,surface,gait:e.stance==='prone'?'crawl':e.stance==='crouch'?'crouch':e.run?'run':'walk'}];
@@ -93,26 +95,29 @@ export function createAudio(options={}){
   const maxVoices=clip(Math.floor(val(options.maxVoices,32)),4,64);
   const shortCache=new Map(),voices=new Map(),loops=[],history=new Map(),seen=new Set(),recent=[];
   const camera={p:[0,1.65,0],f:[0,0,-1],u:[0,1,0]};let appliedCamera=null;
-  const state={indoor:0,active:false,stamina:1};
-  let ctx=null,master=null,limiter=null,verb=null,bank=null,atlasStatus='idle',aborter=null;
+  const state={indoor:0,active:false,stamina:1,paused:false};
+  let ctx=null,master=null,limiter=null,verb=null,roomReturn=null,bank=null,atlasStatus='idle',aborter=null;
+  let roomPlan='off',wetSafeAt=0;
   let buses={},dead=false,unlocked=false,hasGraph=false,explicitPause=false,vc=0,detailTick=0;
   let nextAmbient=0,nextBreath=0,loopsMix=-4,resolveOcclusion=options.occlusionResolver??null,fetchStartedAt=0;
   let dropped=0,played=0,last=null,resumePending=null,fetchTimeout=null,stolen=0,peakVoices=0,contextRetries=0;
   const roomAt=typeof options.indoorResolver==='function'?options.indoorResolver:pos=>indoorAt(pos[0],pos[2],pos[1]);
   function sourceRoom(pos,fallback){if(!pos)return fallback;try{return clip(val(roomAt(pos),fallback));}catch{return fallback;}}
   const now=()=>ctx?.currentTime||0;
+  function hushRoom(){if(!roomReturn)return;wetSafeAt=now()+.86;roomPlan='off';param(roomReturn.gain,0,now(),.012);}
+  function restoreRoom(){if(!roomReturn||roomPlan==='on'||state.paused||prefs.muted||prefs.master<=0||explicitPause||doc?.hidden)return;roomPlan='on';param(roomReturn.gain,1,Math.max(now(),wetSafeAt),.045);}
   function updateLevels(smooth=true){if(!hasGraph)return;const t=now(),lag=smooth?.019:0;param(master.gain,prefs.muted?0:prefs.master,t,lag);for(const g of GROUPS){param(buses[g].dry.gain,prefs[g],t,lag);if(buses[g].wet)param(buses[g].wet.gain,prefs[g],t,lag);}}
-  function setSettings(p={}){const prev=prefs;prefs=normalizeSettings(p,prefs);if(['master',...GROUPS,'muted'].every(k=>prev[k]===prefs[k]))return {...prefs};try{storage?.setItem(AUDIO_STORAGE_KEY,JSON.stringify(prefs));}catch{}updateLevels();if((!prev.muted&&prefs.muted)||(prev.master>0&&prefs.master===0))stopAll(true);else if(prev.environment>0&&prefs.environment===0)clearLoops();for(const [id,v] of voices)if(prefs[v.group]===0)dropVoice(id,true);return {...prefs};}
+  function setSettings(p={}){const prev=prefs;prefs=normalizeSettings(p,prefs);if(['master',...GROUPS,'muted'].every(k=>prev[k]===prefs[k]))return {...prefs};try{storage?.setItem(AUDIO_STORAGE_KEY,JSON.stringify(prefs));}catch{}updateLevels();if((!prev.muted&&prefs.muted)||(prev.master>0&&prefs.master===0)){hushRoom();stopAll(true);}else{if(prev.muted||prev.master===0)restoreRoom();if(prev.environment>0&&prefs.environment===0)clearLoops();}for(const [id,v] of voices)if(prefs[v.group]===0)dropVoice(id,true);return {...prefs};}
   function init(){
     if(hasGraph)return true;if(dead)return false;
     try{
       if(options.contextFactory)ctx=options.contextFactory();else if(options.context)ctx=options.context;else{const AC=globalThis.AudioContext||globalThis.webkitAudioContext;if(!AC)return false;try{ctx=new AC({latencyHint:'interactive'});}catch{ctx=new AC();}}
       if(!ctx?.createGain){ctx=null;return false;}master=ctx.createGain();
       if(ctx.createDynamicsCompressor){limiter=ctx.createDynamicsCompressor();const t=now();param(limiter.threshold,-6,t);param(limiter.knee,5,t);param(limiter.ratio,10,t);param(limiter.attack,.003,t);param(limiter.release,.12,t);master.connect(limiter);limiter.connect(options.destination||ctx.destination);}else master.connect(options.destination||ctx.destination);
-      try{verb=makeImpulse(ctx);if(verb)verb.connect(master);}catch{verb=null;}
+      try{verb=makeImpulse(ctx);if(verb){roomReturn=ctx.createGain();const enabled=!state.paused&&!prefs.muted&&prefs.master>0;param(roomReturn.gain,enabled?1:0,now());roomPlan=enabled?'on':'off';verb.connect(roomReturn);roomReturn.connect(master);}}catch{detach(verb);detach(roomReturn);verb=roomReturn=null;}
       for(const g of GROUPS){const dry=ctx.createGain();dry.connect(master);const wet=verb&&g!=='interface'?ctx.createGain():null;if(wet)wet.connect(verb);buses[g]={dry,wet};}
       hasGraph=true;updateLevels(false);applyListener(true);return true;
-    }catch{contextRetries++;for(const g of Object.values(buses)){detach(g.dry);detach(g.wet);}buses={};detach(verb);detach(master);detach(limiter);verb=master=limiter=null;if(ctx&&options.context!==ctx){try{ctx.close?.()?.catch?.(()=>{});}catch{}}ctx=null;hasGraph=false;return false;}
+    }catch{contextRetries++;for(const g of Object.values(buses)){detach(g.dry);detach(g.wet);}buses={};detach(verb);detach(roomReturn);detach(master);detach(limiter);verb=roomReturn=master=limiter=null;if(ctx&&options.context!==ctx){try{ctx.close?.()?.catch?.(()=>{});}catch{}}ctx=null;hasGraph=false;return false;}
   }
   function beginBank(){
     if(dead||atlasStatus!=='idle')return;
@@ -137,7 +142,7 @@ export function createAudio(options={}){
     if(resumePending&&ctx.state==='running')return resumePending;
     let p;try{if(ctx.state&&ctx.state!=='running')p=ctx.resume?.();}catch{return Promise.resolve(false);}
     beginBank();
-    const ok=()=>{if(dead||!ctx||ctx.state==='closed'||doc?.hidden)return false;unlocked=!ctx.state||ctx.state==='running';if(unlocked){applyListener(true);scheduleIfNeeded();}return unlocked;};
+    const ok=()=>{if(dead||!ctx||ctx.state==='closed'||doc?.hidden)return false;unlocked=!ctx.state||ctx.state==='running';if(unlocked){applyListener(true);scheduleIfNeeded();restoreRoom();}return unlocked;};
     if(p){const attempt=Promise.resolve(p).then(ok,()=>false);resumePending=attempt;attempt.finally(()=>{if(resumePending===attempt)resumePending=null;});return attempt;}
     return Promise.resolve(ok());
   }
@@ -171,7 +176,7 @@ export function createAudio(options={}){
   function dropVoice(id,stop=false){const x=voices.get(id);if(!x)return;voices.delete(id);x.source.onended=null;if(stop){try{x.source.stop(now());}catch{}}for(const n of x.nodes)detach(n);}
   function makeSpace(priority){if(voices.size<maxVoices)return true;let victim=null;for(const [id,v] of voices)if(victim===null||v.priority<victim.priority||(v.priority===victim.priority&&v.id<victim.id))victim={id,priority:v.priority};if(victim&&priority>=victim.priority){stolen++;dropVoice(victim.id,true);return true;}dropped++;return false;}
   function schedule(id,group,amplitude,priority,o,rate,localOnly=false){
-    if(!audible()||prefs.muted||prefs.master<=0||prefs[group]<=0||amplitude<=.0001)return false;
+    if(!audible()||prefs.muted||prefs.master<=0||prefs[group]<=0||amplitude<=.0001||(state.paused&&group!=='interface'))return false;
     const rawPosition=o.position??o.pos??o.at,pos=localOnly?null:vec(rawPosition),dist=pos?length(pos,camera.p):0;if(!localOnly&&rawPosition!=null&&!pos)return false;
     const maximum=group==='footstep'?50:group==='character'?49:group==='environment'?91:140;
     if(pos&&dist>maximum){dropped++;return false;}
@@ -259,19 +264,22 @@ export function createAudio(options={}){
   }
   function clearLoops(){for(const q of loops){q.s.onended=null;try{q.s.stop(now());}catch{}detach(q.s);detach(q.g);detach(q.p);}loops.length=0;loopsMix=-4;}
   function ambient(){
-    ensureLoops();if(!loops.length)return;const room=state.indoor,key=room+(state.active?0:2);if(Math.abs(key-loopsMix)<.012)return;loopsMix=key;
-    const wet=state.active?1:.59,t=now(),[out,inn]=zoneMix(room);
+    ensureLoops();if(!loops.length)return;const room=state.indoor,key=room+((state.paused?4:state.active?0:2));if(Math.abs(key-loopsMix)<.012)return;loopsMix=key;
+    const wet=state.paused?.26:state.active?1:.59,t=now(),[out,inn]=zoneMix(room);
     // Equal-power transition; two dissimilar stems in each direction remain phase independent.
     // Keep a soft leak of fresh air at doors and regulate the perceptual level in each zone.
     for(const q of loops){const g=q.id==='air-in'?(.012+.120*inn):(.014+.120*out);param(q.g.gain,g*wet,t,.24);}
+  }
+  function setPaused(paused){const next=!!paused;if(next===state.paused||dead)return;state.paused=next;if(next){hushRoom();for(const [id,v] of voices)if(v.group!=='interface')dropVoice(id,true);}else restoreRoom();
+    nextAmbient=now()+2.4+rand()*2.2;nextBreath=now()+1.2+rand()*1.7;loopsMix=-4;if(audible())ambient();
   }
   function update(dt=0,snapshot={}){
     if(dead)return;if(typeof dt==='object'){snapshot=dt;dt=0;}snapshot=snapshot||{};
     if(snapshot.position||snapshot.forward||snapshot.up)setListener(snapshot.position,snapshot.forward,snapshot.up);
     const indoor=snapshot.indoor??snapshot.inside;if(typeof indoor==='boolean')state.indoor=indoor?1:0;else if(num(indoor))state.indoor=clip(indoor);else if(snapshot.position)state.indoor=sourceRoom(camera.p,state.indoor);
-    if(typeof snapshot.active==='boolean')state.active=snapshot.active;const st=snapshot.stamina;if(num(st))state.stamina=clip(st>1?st/100:st);
+    if(typeof snapshot.active==='boolean')state.active=snapshot.active;if(typeof snapshot.paused==='boolean')setPaused(snapshot.paused);const st=snapshot.stamina;if(num(st))state.stamina=clip(st>1?st/100:st);
     if(!audible())return;const t=now();for(const [id,v] of voices)if(t>v.until)dropVoice(id,true);
-    if(prefs.muted||!prefs.master)return;scheduleIfNeeded();ambient();
+    if(prefs.muted||!prefs.master)return;scheduleIfNeeded();ambient();if(state.paused)return;
     if(t>=nextAmbient){
       // Choose a point first, then its actual zone. Avoid outdoor bird sounds appearing deep inside.
       const r=5+rand()*11,a=rand()*Math.PI*2,pos=[camera.p[0]+Math.cos(a)*r,camera.p[1]+.5+rand()*2,camera.p[2]+Math.sin(a)*r],room=sourceRoom(pos,state.indoor),inside=room>.50;
@@ -282,11 +290,11 @@ export function createAudio(options={}){
     if(t>=nextBreath){const strain=1-state.stamina;if(state.active)play('breath',{strain,gain:strain<.22?.54:1,detail:false});nextBreath=t+(state.active?(1.53+3.85*(1-strain)**1.35):4.4)+rand()*.47;}
   }
   function stopAll(includeAir=false){for(const id of [...voices.keys()])dropVoice(id,true);if(includeAir)clearLoops();}
-  function suspend(){if(dead)return Promise.resolve(false);explicitPause=true;stopAll(true);try{return Promise.resolve(ctx?.suspend?.()).then(()=>true,()=>false);}catch{return Promise.resolve(false);}}
-  function onVisibility(){if(dead||!ctx||!unlocked)return;if(doc?.hidden){stopAll(true);try{ctx.suspend?.()?.catch?.(()=>{});}catch{}}else if(!explicitPause){try{ctx.resume?.()?.catch?.(()=>{});}catch{}nextAmbient=now()+2+rand()*3;nextBreath=now()+1+rand()*2;}}
+  function suspend(){if(dead)return Promise.resolve(false);explicitPause=true;hushRoom();stopAll(true);try{return Promise.resolve(ctx?.suspend?.()).then(()=>true,()=>false);}catch{return Promise.resolve(false);}}
+  function onVisibility(){if(dead||!ctx||!unlocked)return;if(doc?.hidden){hushRoom();stopAll(true);try{ctx.suspend?.()?.catch?.(()=>{});}catch{}}else if(!explicitPause){try{ctx.resume?.()?.then?.(restoreRoom,()=>{});}catch{}nextAmbient=now()+2+rand()*3;nextBreath=now()+1+rand()*2;}}
   doc?.addEventListener?.('visibilitychange',onVisibility);
-  function dispose(){if(dead)return Promise.resolve();dead=true;try{aborter?.abort();}catch{}if(fetchTimeout!=null)clearTimeout(fetchTimeout);fetchTimeout=null;aborter=null;resumePending=null;doc?.removeEventListener?.('visibilitychange',onVisibility);stopAll(true);bank=null;shortCache.clear();history.clear();seen.clear();recent.length=0;for(const g of Object.values(buses)){detach(g.dry);detach(g.wet);}buses={};detach(verb);if(verb)try{verb.buffer=null;}catch{}detach(master);detach(limiter);master=limiter=verb=null;hasGraph=false;const old=ctx;ctx=null;atlasStatus='disposed';try{return Promise.resolve(options.context===old?undefined:old?.close?.()).catch(()=>{});}catch{return Promise.resolve();}}
-  function getDebugState(){return {state:dead?'disposed':ctx?.state||'locked',unlocked,bank:atlasStatus,activeSources:voices.size,ambientSources:loops.length,hrtfSources:[...voices.values()].filter(v=>v.hrtf).length,cachedClips:shortCache.size,played,dropped,stolen,peakVoices,contextRetries,maxVoices,indoor:state.indoor,last:last&&{...last}};}
-  return {unlock,play,playGameEvent:(e,s,id)=>{const cue=gameAudioCue(e,s,id);return !!cue&&play(...cue);},update,setListener,setSettings,getSettings:()=>({...prefs}),setOcclusionResolver:fn=>{resolveOcclusion=typeof fn==='function'?fn:null;},stopAll,suspend,dispose,getDebugState};
+  function dispose(){if(dead)return Promise.resolve();dead=true;try{aborter?.abort();}catch{}if(fetchTimeout!=null)clearTimeout(fetchTimeout);fetchTimeout=null;aborter=null;resumePending=null;doc?.removeEventListener?.('visibilitychange',onVisibility);stopAll(true);bank=null;shortCache.clear();history.clear();seen.clear();recent.length=0;for(const g of Object.values(buses)){detach(g.dry);detach(g.wet);}buses={};detach(verb);if(verb)try{verb.buffer=null;}catch{}detach(roomReturn);detach(master);detach(limiter);master=limiter=verb=roomReturn=null;hasGraph=false;const old=ctx;ctx=null;atlasStatus='disposed';try{return Promise.resolve(options.context===old?undefined:old?.close?.()).catch(()=>{});}catch{return Promise.resolve();}}
+  function getDebugState(){return {state:dead?'disposed':ctx?.state||'locked',unlocked,bank:atlasStatus,activeSources:voices.size,ambientSources:loops.length,hrtfSources:[...voices.values()].filter(v=>v.hrtf).length,cachedClips:shortCache.size,played,dropped,stolen,peakVoices,contextRetries,maxVoices,indoor:state.indoor,paused:state.paused,last:last&&{...last}};}
+  return {unlock,play,playGameEvent:(e,s,id)=>{if(state.paused)return false;const cue=gameAudioCue(e,s,id);return !!cue&&play(...cue);},setPaused,update,setListener,setSettings,getSettings:()=>({...prefs}),setOcclusionResolver:fn=>{resolveOcclusion=typeof fn==='function'?fn:null;},stopAll,suspend,dispose,getDebugState};
 }
 export default createAudio;

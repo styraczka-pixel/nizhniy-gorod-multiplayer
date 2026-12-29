@@ -11,15 +11,15 @@ export const modeAllowsExtras=m=>['classic','realistic','training'].includes(m);
 export const LOADOUT={rifle:'AK-74',scope:'AWM',sidearm:'Glock 17',knife:'Butterfly knife',grenade:'Grenades'};
 export const CAMO_NAMES={woodland:'Woodland',urban:'Urban',digital:'Digital Camo',dark:'Dark Tactical',ghillie:'Ghillie Suit'};
 export const FPS=[30,60,90,120,144,240,0], RES=[0,720,900,1080,1440,2160], FILTER=[1,2,4,8,16];
-export const CONTROLS={forward:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD',sprint:'ShiftLeft',jump:'Space',crouch:'KeyC',prone:'KeyZ',leanLeft:'KeyQ',leanRight:'KeyE',reload:'KeyR',interact:'KeyF',slot1:'Digit1',slot2:'Digit2',slot3:'Digit3',slot4:'Digit4',grenade:'KeyG',fire:'Mouse0',aim:'Mouse2',zoomIn:'WheelUp',zoomOut:'WheelDown',scoreboard:'Tab',pause:'Escape'};
+export const CONTROLS={forward:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD',sprint:'ShiftLeft',jump:'Space',crouch:'KeyC',prone:'KeyZ',leanLeft:'KeyQ',leanRight:'KeyE',reload:'KeyR',interact:'KeyF',slot1:'Digit1',slot2:'Digit2',slot3:'Digit3',slot4:'Digit4',grenadeSelect:'KeyG',inspect:'KeyI',fire:'Mouse0',aim:'Mouse2',zoomIn:'WheelUp',zoomOut:'WheelDown',scoreboard:'Tab',pause:'Escape'};
 export const QUALITIES={potato:[.55,0,0,0,0,1],low:[.7,1,1,1,1,2],medium:[.85,2,2,2,2,4],high:[1,3,3,3,3,8],ultra:[1,3,3,3,3,16]};
 export const qualityBundle=k=>{let [renderScale,shadow,vegetation,effects,texture,anisotropy]=QUALITIES[k]||QUALITIES.low;return {renderScale,shadow,vegetation,effects,texture,anisotropy,fog:true}};
-export const defaults=()=>({v:1,setupDone:false,serverURL:'',lang:'uk',name:'',camo:'woodland',weapon:'rifle',difficulty:'normal',mode:'classic',preset:'low',autoPreset:'low',...qualityBundle('low'),resolution:0,dynamicScale:false,fov:76,fpsCap:60,showFPS:false,showPing:true,sensitivity:1,aimSensitivity:.72,scopeSensitivity:.5,invertY:false,cameraMotion:.65,aimToggle:false,crouchToggle:false,muted:false,volume:{master:.8,weapon:.75,footstep:.8,environment:.6,character:.75,ui:.55},bindings:{...CONTROLS}});
+export const defaults=()=>({v:1,setupDone:false,serverURL:'',lang:'uk',name:'',camo:'woodland',weapon:'rifle',difficulty:'normal',mode:'classic',preset:'low',autoPreset:'low',...qualityBundle('low'),resolution:0,dynamicScale:false,fov:76,fpsCap:60,showFPS:false,showPing:true,grenadeHints:true,sensitivity:1,aimSensitivity:.72,scopeSensitivity:.5,invertY:false,cameraMotion:.65,aimToggle:false,crouchToggle:false,muted:false,volume:{master:.8,weapon:.75,footstep:.8,environment:.6,character:.75,ui:.55},bindings:{...CONTROLS}});
 export const SKEY='shadow-duel.ui.settings.v1',TKEY='shadow-duel.ui.stats.v1';
 const num=(v,d,min,max)=>typeof v==='number'&&Number.isFinite(v)?Math.max(min,Math.min(max,v)):d;
 const pick=(v,d,arr)=>arr.includes(v)?v:d;
 const flag=(v,d)=>typeof v==='boolean'?v:d;
-const bools=['setupDone','fog','dynamicScale','showFPS','showPing','invertY','aimToggle','crouchToggle','muted'];
+const bools=['setupDone','fog','dynamicScale','showFPS','showPing','grenadeHints','invertY','aimToggle','crouchToggle','muted'];
 export const safeName=n=>typeof n==='string'?Array.from(n.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu,'').trim().replace(/ +/g,' ')).slice(0,20).join(''):'';
 export const keyCodeOK=v=>typeof v==='string' && /^(?:Key[A-Z]|Digit[0-9]|Numpad(?:[0-9]|Add|Multiply|Subtract|Divide|Decimal|Enter)|Arrow(?:Up|Down|Left|Right)|(?:Shift|Alt|Control)(?:Left|Right)|(?:Mouse[0-4])|(?:Wheel(?:Up|Down))|Space|Tab|Escape|Enter|Backspace|CapsLock|Bracket(?:Left|Right)|Semicolon|Quote|Comma|Period|Slash|Backslash|Equal|Minus|Backquote|Home|End|Page(?:Up|Down)|Insert|Delete)$/.test(v);
 export const bindingAllowed=(action,code)=>Object.hasOwn(CONTROLS,action)&&keyCodeOK(code)&&(!code.startsWith('Wheel')||action==='zoomIn'||action==='zoomOut')&&(code!=='Escape'||action==='pause');
@@ -30,9 +30,9 @@ export function sanitize(x){let d=defaults();if(!x||x.v!==1)return d;
  for(const k of ['shadow','vegetation','effects','texture'])d[k]=Math.round(num(x[k],d[k],0,3));
  if(x.volume)for(const k of Object.keys(d.volume))d.volume[k]=num(x.volume[k],d.volume[k],0,1);
  if(x.bindings&&typeof x.bindings==='object'){
-   const keys=Object.keys(CONTROLS),added=['slot4','grenade'],legacy=keys.filter(k=>!added.includes(k)),saved=keys.filter(k=>Object.hasOwn(x.bindings,k));
-   if(legacy.every(k=>saved.includes(k))&&saved.every(k=>bindingAllowed(k,x.bindings[k]))&&new Set(saved.map(k=>x.bindings[k])).size===saved.length){
-     d.bindings=Object.fromEntries(saved.map(k=>[k,x.bindings[k]]));const used=new Set(Object.values(d.bindings));
+   const prior={...x.bindings};if(!Object.hasOwn(prior,'grenadeSelect')&&Object.hasOwn(prior,'grenade'))prior.grenadeSelect=prior.grenade;const keys=Object.keys(CONTROLS),added=['slot4','grenadeSelect','inspect'],legacy=keys.filter(k=>!added.includes(k)),saved=keys.filter(k=>Object.hasOwn(prior,k));
+   if(legacy.every(k=>saved.includes(k))&&saved.every(k=>bindingAllowed(k,prior[k]))&&new Set(saved.map(k=>prior[k])).size===saved.length){
+     d.bindings=Object.fromEntries(saved.map(k=>[k,prior[k]]));const used=new Set(Object.values(d.bindings));
      const fallbacks=['Digit5','Digit6','Digit7','Digit8','Digit9','Digit0','KeyH','KeyJ','KeyK','KeyL','KeyV','KeyB','KeyN','KeyM','KeyT','KeyU','KeyI','KeyO','KeyP','KeyY','KeyX','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Numpad0','Numpad1','Numpad2','Numpad3','Numpad4','Numpad5','Numpad6','Numpad7','Numpad8','Numpad9'];
      for(const k of keys.filter(k=>!saved.includes(k))){const code=[CONTROLS[k],...fallbacks].find(c=>!used.has(c)&&bindingAllowed(k,c));if(code){d.bindings[k]=code;used.add(code)}else{d.bindings={...CONTROLS};break}}
      d.bindings=Object.fromEntries(keys.map(k=>[k,d.bindings[k]]));

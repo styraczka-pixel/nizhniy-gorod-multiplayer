@@ -2,11 +2,12 @@
 import * as THREE from 'three';
 import {createWorld} from './world.js';
 import * as WorldLayout from '../shared/world-layout.js';
-import {createMatch,stepMatch,movePlayer,eyePosition,safeEyePosition,lineVisible,traceWorld,nearDoor,FIXED_DT} from '../shared/sim.js';
+import {createMatch,stepMatch,cancelGrenadeAim,movePlayer,eyePosition,safeEyePosition,lineVisible,traceWorld,nearDoor,FIXED_DT} from '../shared/sim.js';
 import {createActor,updateActor,createViewModel,updateViewModel,createWeaponModel,disposeVisual,mountScopeOverlay} from './actors.js';
 import {createUI} from './ui.js';
 import {DuelNetwork} from './network.js';
 import {createAudio} from './audio.js';
+import {createOrbEffects} from './orb-effects.js';
 import {qualityBundle} from './ui-data.js';
 import {BENCHMARK_LEVELS,summarizeFrames,recommendProfile} from './benchmark.js';
 
@@ -18,17 +19,18 @@ const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const lerp=(a,b,t)=>a+(b-a)*t;
 const aimDir=(yaw,pitch)=>V(-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
 const weaponSlot={rifle:1,scope:2,sidearm:3,knife:4};
-let renderer,world,ui,audio,network,scope,focusHint;
-let settings,scene,camera,menuActor,menuPreview,viewModel;
+let renderer,world,ui,audio,network,scope,focusHint,orbEffects;
+let settings,scene,camera,menuActor,menuPreview,viewModel,previewLights;
 let display='menu',state=null,localId='p1',room=null,online=false;
 let predicted=null,remoteSample=null,pending=[],lastSnapshot=null,processedSeq=0,netPaused=false;
 let storedName='Player',yaw=0,pitch=0,prone=false,crouched=false,aimed=false,zoom=2,initialEquip=0;
 let paused=false,lockWanted=false,locked=false,dragLook=false;
+let suppressFireUntilRelease=false,suppressAimUntilRelease=false,cancelPending=false;
 let pressed=new Set(),edges=new Set(),mouse=new Set(),raf=0;
 let acc=0,lastTime=0,lastRender=0,frameMs=16.7,fps=0,lastHud=0,netClock=0,lastRound=-1,lastPhase='';
 let previewKind='menu',previewRotation=0,previewWeapon='rifle',previewCamo='woodland',completedMatch=false,trainingOptions={},trainingId='';
 let actorMap=new Map(),orbMap=new Map(),doorState={},fx=[],ping=null,benchmark=null,adaptiveScale=1,screenW=0,screenH=0;
-let cameraEye=V(),firstPosition=true,flash=0,recoil=0,lastRenderSettings='';
+let cameraEye=V(),firstPosition=true,flash=0,recoil=0,lastRenderSettings='',inspectCount=0,inspectAt=-Infinity;
 const clock=()=>performance.now()/1000;
 const LANG=()=>settings?.lang==='en';
 const msg=(uk,en)=>LANG()?en:uk;
@@ -58,7 +60,14 @@ function startRenderer(){
   camera=new THREE.PerspectiveCamera(73,1,.045,150);
   camera.rotation.order='YXZ';
   scene.add(camera);
+  // A small, camera-relative studio light rig is enabled only on the cosmetic
+  // inspection screen, so metallic finishes remain legible across world presets.
+  previewLights=new THREE.Group();previewLights.name='Inspection studio fill';previewLights.visible=false;
+  const showcaseKey=new THREE.PointLight(0xffe6ca,1.8,3,2);showcaseKey.position.set(.56,.68,-.55);
+  const showcaseFill=new THREE.PointLight(0xb9dbff,1.15,3,2);showcaseFill.position.set(-.65,.05,-.62);
+  previewLights.add(showcaseKey,showcaseFill);camera.add(previewLights);
   world=createWorld(scene,{});
+  orbEffects=createOrbEffects(scene);
   audio=createAudio();
   audio.setOcclusionResolver?.((a,b)=>lineVisible({x:a[0],y:a[1],z:a[2]},{x:b[0],y:b[1],z:b[2]},state?.doors||{})?0:.78);
   ui=createUI({root:uiRoot,onAction});
@@ -79,8 +88,8 @@ function startRenderer(){
   world.ready?.then?.(()=>{if(world.assetWarnings?.length)console.warn('Optional artwork unavailable',world.assetWarnings);}).catch?.(e=>console.warn('Asset loading',e));
   installInputs();
   window.addEventListener('resize',resize);
-  document.addEventListener('visibilitychange',()=>{lastTime=0;acc=0;if(document.hidden){clearInputs();}});
-  window.addEventListener('pagehide',()=>{clearInputs();});
+  document.addEventListener('visibilitychange',()=>{lastTime=0;acc=0;if(document.hidden){cancelSelection();clearInputs();}});
+  window.addEventListener('pagehide',()=>{cancelSelection();clearInputs();});
   loop(performance.now());
 }
 function resize(){
@@ -122,11 +131,27 @@ function applySettings(next){
   camera.fov=settings.fov||73;camera.updateProjectionMatrix();
   resize();
 }
-function clearInputs(){pressed.clear();edges.clear();mouse.clear();aimed=false;dragLook=false;}
+function clearInputs(){pressed.clear();edges.clear();mouse.clear();aimed=false;dragLook=false;suppressFireUntilRelease=false;suppressAimUntilRelease=false;}
 function code(name){return settings?.bindings?.[name]||'';}
 function held(name){const c=code(name);return pressed.has(c)||mouse.has(c);}
 function edge(name){return edges.has(code(name));}
 function inGame(){return display==='game'&&state;}
+function orbContext(){
+  return !!(localPlayer()?.grenadeAim||edge('grenadeSelect')||cancelPending||
+    (online&&pending.some(({frame})=>frame.grenadeSelect||frame.grenadeConfirm||frame.grenadeCancel)));
+}
+function cancelSelection(){
+  if(!inGame())return;
+  aimed=false;
+  if(online){
+    cancelPending=true;
+    // Release selection even if visibility changes prevent the next animation frame.
+    if(!netPaused&&room?.status==='playing'&&network?.status==='connected'){
+      const seq=network.input({x:0,z:0,yaw,pitch,slot:0,grenadeCancel:true});
+      if(Number.isFinite(seq)){cancelPending=false;pending.push({seq,frame:{x:0,z:0,yaw,pitch,slot:0,grenadeCancel:true}});}
+    }
+  }else if(cancelGrenadeAim(state,localId)){dispatchEvents(state.events||[]);}
+}
 function requestLock(){
   if(!inGame())return;
   paused=false;ui.showHUD();lockWanted=true;if(focusHint)focusHint.hidden=true;
@@ -141,7 +166,7 @@ function dispatchPress(c){
   if(paused)return false;
   if(c===code('prone')){prone=!prone;crouched=false;}
   if(c===code('crouch')&&settings.crouchToggle){crouched=!crouched;prone=false;}
-  if(c===code('aim')&&settings.aimToggle)aimed=!aimed;
+  if(c===code('aim')&&settings.aimToggle&&!orbContext()&&!suppressAimUntilRelease)aimed=!aimed;
   if(isAiming()&&localPlayer()?.weapon==='scope'){
     if(c===code('zoomIn'))zoom=clamp(zoom+.5,1.5,6);
     if(c===code('zoomOut'))zoom=clamp(zoom-.5,1.5,6);
@@ -169,7 +194,7 @@ function installInputs(){
   });
   document.addEventListener('pointerlockchange',()=>{
     const was=locked;locked=document.pointerLockElement===canvas;lockWanted=false;
-    if(was&&!locked&&inGame()&&state.phase!=='matchOver'&&!paused){paused=true;clearInputs();ui.showPause();}
+    if(was&&!locked&&inGame()&&state.phase!=='matchOver'&&!paused){paused=true;cancelSelection();clearInputs();ui.showPause();}
   });
   document.addEventListener('pointerlockerror',()=>{lockWanted=false;});
   window.addEventListener('keydown',e=>{
@@ -183,7 +208,7 @@ function installInputs(){
     if(!pressed.has(c))edges.add(c);pressed.add(c);
   });
   window.addEventListener('keyup',e=>{pressed.delete(e.code);if(e.code===code('scoreboard'))ui.setScoreboard(false,state);});
-  window.addEventListener('blur',clearInputs);
+  window.addEventListener('blur',()=>{cancelSelection();clearInputs();});
   canvas.addEventListener('wheel',e=>{
     if(inGame()&&isAiming()&&localPlayer()?.weapon==='scope'){
       e.preventDefault();
@@ -193,22 +218,31 @@ function installInputs(){
     }
   },{passive:false});
 }
-function isAiming(){return settings?.aimToggle?aimed:held('aim');}
+function isAiming(){return !orbContext()&&!suppressAimUntilRelease&&(settings?.aimToggle?aimed:held('aim'));}
 function inputFrame(){
-  if(paused||!inGame())return {x:0,z:0,yaw,pitch,slot:0};
+  if(paused||!inGame())return {x:0,z:0,yaw,pitch,slot:0,grenadeCancel:cancelPending};
   const moveX=+held('right')-+held('left'),moveZ=+held('forward')-+held('back');
   let slot=0;
   if(edge('slot1'))slot=1;if(edge('slot2'))slot=2;if(edge('slot3'))slot=3;if(edge('slot4'))slot=4;
+  const select=edge('grenadeSelect'),context=orbContext(),fireDown=held('fire'),aimDown=held('aim');
+  if(!fireDown)suppressFireUntilRelease=false;
+  if(!aimDown)suppressAimUntilRelease=false;
+  // Selection owns the click. A held confirm/cancel must not operate the
+  // previously equipped item after the selection closes or while awaiting ack.
+  if(context){aimed=false;if(fireDown)suppressFireUntilRelease=true;if(aimDown)suppressAimUntilRelease=true;}
+  const cancel=cancelPending||(context&&edge('aim'));
+  const confirm=context&&!select&&!cancel&&edge('fire');
   const frame={x:moveX,z:moveZ,yaw,pitch,run:held('sprint'),jump:edge('jump'),crouch:settings.crouchToggle?crouched:held('crouch'),prone,
-    lean:+held('leanRight')-+held('leanLeft'),fire:held('fire'),aim:isAiming(),reload:edge('reload'),interact:edge('interact'),grenade:edge('grenade'),slot};
+    lean:+held('leanRight')-+held('leanLeft'),fire:!context&&!suppressFireUntilRelease&&fireDown,aim:!context&&!suppressAimUntilRelease&&isAiming(),reload:edge('reload'),interact:edge('interact'),
+    grenadeSelect:select,grenadeConfirm:confirm,grenadeCancel:cancel,slot};
   edges.clear();return frame;
 }
-function togglePause(){if(!inGame())return;paused=!paused;clearInputs();if(paused){exitLock();ui.showPause();}else requestLock();}
+function togglePause(){if(!inGame())return;paused=!paused;clearInputs();if(paused){cancelSelection();exitLock();ui.showPause();}else requestLock();}
 function removeActors(){
   for(const a of actorMap.values()){scene.remove(a);disposeVisual(a);}
   actorMap.clear();
 }
-function cleanEffects(){for(const f of fx){scene.remove(f.obj);f.obj.geometry?.dispose();f.obj.material?.dispose();}fx=[];for(const o of orbMap.values())disposeVisual(o);orbMap.clear();}
+function cleanEffects(){orbEffects?.clear();for(const f of fx){scene.remove(f.obj);f.obj.geometry?.dispose();f.obj.material?.dispose();}fx=[];for(const o of orbMap.values())disposeVisual(o);orbMap.clear();}
 function drawOrbs(){
   const active=new Set();
   const interpolated=online?(remoteSample?.state?.grenades||remoteSample?.grenades):null;
@@ -221,16 +255,10 @@ function drawOrbs(){
   }
   for(const [id,o] of orbMap)if(!active.has(id)){disposeVisual(o);orbMap.delete(id);}
 }
-function orbBurst(at){
-  if(!at||![at.x,at.y,at.z].every(Number.isFinite)||settings.effects<=0)return;
-  // A deliberately stylized expanding light pulse, not a real-world explosion.
-  const geometry=new THREE.SphereGeometry(1,16,10),material=new THREE.MeshBasicMaterial({color:0xf9cb72,transparent:true,opacity:.35,wireframe:true,depthWrite:false,blending:THREE.AdditiveBlending});
-  const obj=new THREE.Mesh(geometry,material);obj.name='game-orb-pulse';obj.position.set(at.x,at.y,at.z);obj.scale.setScalar(.23);
-  scene.add(obj);fx.push({obj,ttl:.52,duration:.52,pulse:true});
-}
+function orbBurst(at){orbEffects?.play(at,settings);}
 
 function returnMenu(){
-  if(online){network.leave();online=false;}netPaused=false;exitLock();clearInputs();paused=false;state=null;room=null;display='menu';predicted=null;pending=[];lastSnapshot=null;remoteSample=null;
+  if(online){network.leave();online=false;}netPaused=false;exitLock();clearInputs();cancelPending=false;paused=false;state=null;room=null;display='menu';predicted=null;pending=[];lastSnapshot=null;remoteSample=null;
   removeActors();cleanEffects();viewModel.visible=false;menuActor.visible=true;scope?.update(false,'rifle',2);if(menuPreview){scene.remove(menuPreview);disposeVisual(menuPreview);menuPreview=null;}previewKind='menu';ui.showMenu();
 }
 function training(options={}){
@@ -241,7 +269,7 @@ function training(options={}){
   localId='p1';startPlay(state);initialEquip=weaponSlot[options.weapon||settings.weapon]||1;
 }
 function startPlay(next){
-  state=next;display='game';paused=false;clearInputs();lastRound=-1;lastPhase='';processedSeq=0;completedMatch=false;pending=[];predicted=null;remoteSample=null;firstPosition=true;doorState={};
+  state=next;display='game';paused=false;clearInputs();cancelPending=false;lastRound=-1;lastPhase='';processedSeq=0;completedMatch=false;pending=[];predicted=null;remoteSample=null;firstPosition=true;doorState={};
   removeActors();cleanEffects();menuActor.visible=false;viewModel.visible=true;scope?.update(false,'rifle',2);
   resetLocalAngles();
   ui.showHUD();if(!online)dispatchEvents(state.events||[]);
@@ -253,12 +281,12 @@ function localPlayer(){return online?(predicted||state?.players?.[localId]):stat
 function copyPlayer(p){return p?{...p,stats:{...p.stats}}:null;}
 function onNet(ev){
   if(!ev)return;
-  if(ev.type==='status'){ui.setConnection({status:ev.status,ping});if(online&&ev.status!=='connected'){netPaused=true;clearInputs();}return;}
+  if(ev.type==='status'){ui.setConnection({status:ev.status,ping});if(online&&ev.status!=='connected'){netPaused=true;cancelPending=false;clearInputs();}return;}
   if(ev.type==='ping'){ping=Number(ev.ms);ui.setConnection({status:network.status,ping});return;}
   if(ev.type==='error'){ui.notify(ev.code||ev.message,'error');ui.setConnection({status:network.status,ping});return;}
   if(ev.type==='closed'||ev.type==='left'){if(online){online=false;returnMenu();}return;}
   if(ev.type==='room'){
-    const prevId=room?.matchId;room=ev.room||ev;localId=room.selfId||room.localId||localId;ui.updateRoom?.({...room,localId});netPaused=room.status==='paused';if(netPaused){pending=[];clearInputs();ui.notify(msg('Очікування повторного з’єднання','Waiting for reconnection'),'info');}
+    const prevId=room?.matchId;room=ev.room||ev;localId=room.selfId||room.localId||localId;ui.updateRoom?.({...room,localId});netPaused=room.status==='paused';if(netPaused){pending=[];cancelPending=false;clearInputs();ui.notify(msg('Очікування повторного з’єднання','Waiting for reconnection'),'info');}
     if(prevId!==undefined&&room.matchId!==prevId){processedSeq=0;pending=[];lastRound=-1;completedMatch=false;if(display==='game')state=null;display='lobby';}
     if(room.code){online=true; if(display!=='game'||room.status==='lobby'){display='lobby';ui.showLobby({...room,localId});}}
     return;
@@ -368,12 +396,17 @@ function tick(){
   if(!state||display!=='game')return;
   if(state.phase==='matchOver')return;
   if(paused&&!online)return;
+  const local=localPlayer();
+  // Local-only decorative model review, deliberately unrelated to game authority.
+  if(!paused&&!netPaused&&state.phase==='active'&&local?.alive&&local.weapon==='knife'&&!orbContext()&&!local.throwLeft&&!local.equipLeft&&Math.hypot(local.vx||0,local.vz||0)<.1&&edge('inspect')&&clock()-inspectAt>.98){
+    inspectCount++;inspectAt=clock();audio.play('knifeInspect');
+  }
   const frame=inputFrame();
   if(!online&&state.phase==='active'&&initialEquip){if(!frame.slot)frame.slot=initialEquip;initialEquip=0;}
   if(online){
     if(netPaused||room?.status!=='playing'||network.status!=='connected')return;
     const seq=network.input(frame);
-    if(Number.isFinite(seq)){pending.push({seq,frame});if(pending.length>90)pending.shift();}
+    if(Number.isFinite(seq)){if(frame.grenadeCancel)cancelPending=false;pending.push({seq,frame});if(pending.length>90)pending.shift();}
     if(predicted&&state.phase==='active')movePlayer(predicted,frame,FIXED_DT,state.doors||{});
   }else{
     stepMatch(state,{[localId]:frame},FIXED_DT);
@@ -387,7 +420,7 @@ function actorFor(id,p){
 }
 function drawGame(dt){
   const me=localPlayer();if(!me)return;
-  if(state.round!==lastRound){lastRound=state.round;resetLocalAngles();pending=[];firstPosition=true;if(!online)initialEquip=weaponSlot[trainingOptions.weapon||settings.weapon]||1;}
+  if(state.round!==lastRound){lastRound=state.round;resetLocalAngles();pending=[];cancelPending=false;firstPosition=true;if(!online)initialEquip=weaponSlot[trainingOptions.weapon||settings.weapon]||1;}
   if(state.phase!==lastPhase){
     lastPhase=state.phase;
     if(state.phase==='matchOver'&&!completedMatch){
@@ -420,19 +453,19 @@ function drawGame(dt){
   camera.position.copy(cameraEye);
   camera.rotation.set(pitch+recoil*.35,yaw,-(Number(me.lean)||0)*.035,'YXZ');
   recoil*=Math.exp(-dt*12);flash=Math.max(0,flash-dt);
-  const aiming=me.weapon!=='knife'&&!me.throwLeft&&(isAiming()||!!me.aim);
+  const aiming=me.weapon!=='knife'&&!me.grenadeAim&&!orbContext()&&!me.throwLeft&&(isAiming()||!!me.aim);
   const scoped=aiming&&me.weapon==='scope';
   const baseFov=settings.fov||73,target=scoped?baseFov/zoom:aiming?baseFov*.83:baseFov;
   camera.fov=lerp(camera.fov,target,clamp(dt*14,0,1));camera.updateProjectionMatrix();
   const camo=room?.players?.find(q=>q.id===localId)?.camo||settings.camo;
   const lookDir=aimDir(yaw,pitch),nearSpace=traceWorld({x:cameraEye.x,y:cameraEye.y,z:cameraEye.z},{x:lookDir.x,y:lookDir.y,z:lookDir.z},.75,state.doors||{}).distance;
   const wallProximity=clamp(1-nearSpace/.75,0,1);
-  updateViewModel(viewModel,{...me,camo,aim:aiming,aiming,weapon:me.weapon,stance:me.stance,speed,moving:speed>.1,sprint:!!me.run,reload:!!me.reloadLeft,recoil,flash,cameraMotion:settings.cameraMotion,wallProximity},dt);
+  updateViewModel(viewModel,{...me,camo,aim:aiming,aiming,weapon:me.weapon,stance:me.stance,speed,moving:speed>.1,sprint:!!me.run,reload:!!me.reloadLeft,recoil,flash,inspectCount,cameraMotion:settings.cameraMotion,wallProximity},dt);
   viewModel.visible=me.alive!==false&&!scoped&&state.phase!=='matchOver';
   scope?.update(scoped,me.weapon,zoom);
   const direction=aimDir(yaw,pitch);
   camera.position.copy(cameraEye);renderer.toneMappingExposure=lerp(renderer.toneMappingExposure,world.getExposureAt?.(me.x,me.z,me.y)||1.05,clamp(dt*1.6,0,1));
-  audio.update(dt,{position:camera.position.toArray(),forward:direction.toArray(),up:[0,1,0],indoor:WorldLayout.indoorAt?.(me.x,me.z,me.y)??(Math.abs(me.x)<23&&Math.abs(me.z)<18?1:0),active:!paused&&state.phase==='active',stamina:clamp((me.stamina||0)/100,0,1)});
+  audio.update(dt,{position:camera.position.toArray(),forward:direction.toArray(),up:[0,1,0],indoor:WorldLayout.indoorAt?.(me.x,me.z,me.y)??(Math.abs(me.x)<23&&Math.abs(me.z)<18?1:0),active:!paused&&!netPaused&&state.phase==='active',paused:paused||netPaused,stamina:clamp((me.stamina||0)/100,0,1)});
   if(performance.now()-lastHud>100){
     if(focusHint){focusHint.textContent=msg('Клацніть, щоб керувати мишею','Click to capture mouse');focusHint.hidden=locked||lockWanted||paused||state.phase==='matchOver';}
     ui.updateHUD({state,localId,fps:Math.round(fps),ping,mode:state.mode,scopeZoom:zoom,scopeActive:scoped,prompt:nearestDoor(me)});
@@ -445,6 +478,7 @@ function nearestDoor(p){
   return d?(state.doors?.[d.id]?'closeDoor':'openDoor'):undefined;
 }
 function drawMenu(dt,time){
+  renderer.toneMappingExposure=lerp(renderer.toneMappingExposure,1.05,clamp(dt*3,0,1));
   const origin=WorldLayout.MENU_VIEW||{x:29,y:2.4,z:28,yaw:.7};
   const look=WorldLayout.MENU_TARGET||{x:0,y:2.2,z:0};
   const toObj=q=>Array.isArray(q)?{x:q[0],y:q[1],z:q[2]}:q;
@@ -473,7 +507,7 @@ function drawMenu(dt,time){
     updateActor(menuActor,{weapon:previewKind==='camo'?previewWeapon:settings.weapon,camo:previewKind==='camo'?previewCamo:settings.camo,stance:'stand',moving:false,speed:0},dt);
     if(previewKind==='camo'){const chest=actorPos.clone().add(V(0,.92,0));const direction=pos.clone().sub(chest).normalize();camera.position.copy(chest).addScaledVector(direction,3.55);const side=V(direction.z,0,-direction.x).normalize();camera.lookAt(chest.clone().addScaledVector(side,-.75));camera.fov=43;}else{camera.position.copy(pos);camera.lookAt(point);camera.fov=isMenu?54:61;}camera.updateProjectionMatrix();
   }
-  audio.update(dt,{position:camera.position.toArray(),forward:camera.getWorldDirection(V()).toArray(),up:[0,1,0],indoor:0,active:false,stamina:1});
+  audio.update(dt,{position:camera.position.toArray(),forward:camera.getWorldDirection(V()).toArray(),up:[0,1,0],indoor:0,active:false,paused:false,stamina:1});
 }
 function loop(now){
   raf=requestAnimationFrame(loop);
@@ -488,10 +522,12 @@ function loop(now){
     const target=cap?Math.min(cap,60):60;const desired=fps<target*.82?adaptiveScale-.05:fps>target*.98?adaptiveScale+.03:adaptiveScale;
     const actual=clamp(desired,.65,1);if(actual!==adaptiveScale){adaptiveScale=actual;resize();}
   }
+  if(previewLights)previewLights.visible=display!=='game'&&previewKind==='weapon';
   if(display==='game'&&state)drawGame(renderDt);else {if(focusHint)focusHint.hidden=true;drawMenu(renderDt,now/1000);}
   if(benchmark)benchmarkCamera(now);
   world.update(renderDt,now/1000);
-  for(let i=fx.length-1;i>=0;i--){const f=fx[i];f.ttl-=renderDt;if(f.pulse&&f.ttl>0){const u=1-f.ttl/f.duration;f.obj.scale.setScalar(.23+2.6*u);f.obj.material.opacity=.35*(1-u);}if(f.ttl<=0){scene.remove(f.obj);f.obj.geometry.dispose();f.obj.material.dispose();fx.splice(i,1);}}
+  orbEffects?.update(paused&&!online?0:renderDt);
+  for(let i=fx.length-1;i>=0;i--){const f=fx[i];f.ttl-=renderDt;if(f.ttl<=0){scene.remove(f.obj);f.obj.geometry.dispose();f.obj.material.dispose();fx.splice(i,1);}}
   renderer.render(scene,camera);
   finishBenchmark(now,rawRenderDt);
 }

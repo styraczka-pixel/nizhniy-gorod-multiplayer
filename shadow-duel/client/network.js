@@ -63,19 +63,30 @@ function validRoom(m){
   if(m.revision!==undefined&&!uint(m.revision))return false;
   return new Set(m.players.map(p=>p?.id)).size===m.players.length&&m.players.some(p=>p?.id===m.selfId)&&m.players.some(p=>p?.id===m.hostId)&&m.players.every(p=>object(p)&&seat(p.id)&&typeof p.name==='string'&&p.name.length<=40&&camo(p.camo)&&typeof p.ready==='boolean'&&typeof p.connected==='boolean');
 }
-function validEvent(e){return object(e)&&uint(e.seq)&&uint(e.tick)&&typeof e.type==='string'&&e.type.length<=32;}
+const virtualId=id=>typeof id==='string'&&id.length>0&&id.length<=96;
+const presentationPoint=v=>object(v)&&['x','y','z'].every(k=>Number.isFinite(v[k])&&Math.abs(v[k])<=100000);
+function validEvent(e){
+  if(!object(e)||!uint(e.seq)||!uint(e.tick)||typeof e.type!=='string'||e.type.length>32)return false;
+  switch(e.type){
+    case 'grenadeAim':return seat(e.player)&&typeof e.active==='boolean'&&typeof e.reason==='string'&&e.reason.length<=48;
+    case 'grenadeThrow':return seat(e.player)&&virtualId(e.grenadeId)&&presentationPoint(e.from)&&presentationPoint(e.to);
+    case 'grenadeBounce':return seat(e.player)&&virtualId(e.grenadeId)&&presentationPoint(e.at);
+    case 'grenadeBurst':return seat(e.player)&&virtualId(e.grenadeId)&&presentationPoint(e.at)&&Number.isFinite(e.radius)&&e.radius>=0&&e.radius<=1000;
+    default:return true;
+  }
+}
 function validSnapshot(m){
   const s=m.state;
   if(!uint(m.serial)||!uint(m.matchId)||!uint(m.ack)||!Number.isFinite(m.serverTime)||!object(s)||!uint(s.tick)||!uint(s.round)||!Number.isFinite(s.clock)||!Number.isFinite(s.phaseTime)||
     !onlineMode(s.mode)||!object(s.scores)||!object(s.doors)||!object(s.players)||!Array.isArray(s.ids)||s.ids.length!==2||!s.ids.includes('p1')||!s.ids.includes('p2')||!phase(s.phase)||
     !Array.isArray(m.events)||m.events.length>128||!m.events.every(validEvent))return false;
   if(s.grenades!==undefined){
-    const g=s.grenades;if(!Array.isArray(g)||g.length>64||!g.every(o=>object(o)&&typeof o.id==='string'&&o.id.length>0&&o.id.length<=96&&seat(o.owner)&&['x','y','z','vx','vy','vz','left'].every(k=>Number.isFinite(o[k]))&&o.left>=0&&typeof o.settled==='boolean')||new Set(g.map(o=>o.id)).size!==g.length)return false;
+    const g=s.grenades;if(!Array.isArray(g)||g.length>64||!g.every(o=>object(o)&&virtualId(o.id)&&seat(o.owner)&&['x','y','z','vx','vy','vz','left'].every(k=>Number.isFinite(o[k]))&&o.left>=0&&typeof o.settled==='boolean')||new Set(g.map(o=>o.id)).size!==g.length)return false;
   }
   return s.ids.every(id=>{
     const p=s.players[id];
     return object(p)&&p.id===id&&['x','y','z','yaw','pitch','hp','ammo','stamina','eyeHeight'].every(k=>Number.isFinite(p[k]))&&typeof p.alive==='boolean'&&object(p.stats)&&uint(s.scores[id])&&
-      (p.grenades===undefined||uint(p.grenades)&&p.grenades<=64)&&(p.throwCount===undefined||uint(p.throwCount))&&(p.throwLeft===undefined||Number.isFinite(p.throwLeft)&&p.throwLeft>=0);
+      (p.grenadeAim===undefined||typeof p.grenadeAim==='boolean')&&(p.grenades===undefined||uint(p.grenades)&&p.grenades<=64)&&(p.throwCount===undefined||uint(p.throwCount))&&(p.throwLeft===undefined||Number.isFinite(p.throwLeft)&&p.throwLeft>=0);
   });
 }
 export function resolveEndpoint(raw,location=globalThis.location){
@@ -132,7 +143,7 @@ export function interpolateSnapshots(a,b,serverTime){
 export class DuelNetwork extends EventTarget {
   constructor({url,onEvent,WebSocketImpl=globalThis.WebSocket,storage=undefined,location=globalThis.location,lang,autoResume=true,compact=true,connectTimeout=6500,pingInterval=3000}={}){
     super();this.onEvent=onEvent;this.wsImpl=WebSocketImpl;this.lang=lang;
-    this.compact=!!compact;this.supportsInventory4=false;this.legacyActionHeld=false;this.legacyWarnAt=-Infinity;this.resyncPending=false;this.setupError=null;try{this.url=resolveEndpoint(url,location);}catch(e){this.url=null;this.setupError=e.code||'invalid_url';}
+    this.compact=!!compact;this.supportsInventory4=false;this.supportsGrenadeSelection=false;this.legacyActionHeld=false;this.legacySelectionHeld=false;this.legacyWarnAt=-Infinity;this.resyncPending=false;this.setupError=null;try{this.url=resolveEndpoint(url,location);}catch(e){this.url=null;this.setupError=e.code||'invalid_url';}
     try{this.storage=storage===undefined?globalThis.sessionStorage:storage;}catch{this.storage=null;}
     this.writer=globalThis.crypto?.randomUUID?.()||String(Date.now())+'.'+Math.random();this.inheritedWriter=null;this.leaving=null;
     this.key='shadowduel.session.1.'+(this.url||'');this.connectTimeout=connectTimeout;this.pingInterval=pingInterval;
@@ -206,7 +217,7 @@ export class DuelNetwork extends EventTarget {
       if(m.type==='hello'){
         if(opened)return;
         if(m.version!==VERSION){this.desired=false;this._emit({type:'error',code:'version_mismatch'});done(false);ws.close();return;}
-        opened=true;this.grace=cap(m.graceMs||25000,75,120000);this.supportsInventory4=Array.isArray(m.features)&&m.features.includes('virtual-items1');this.legacyActionHeld=false;
+        opened=true;this.grace=cap(m.graceMs||25000,75,120000);this.supportsInventory4=Array.isArray(m.features)&&m.features.includes('virtual-items1');this.supportsGrenadeSelection=this.supportsInventory4&&m.features.includes('virtual-selection1');this.legacyActionHeld=false;this.legacySelectionHeld=false;
         if(Number.isFinite(m.serverTime)&&!this.clockReady)this.clockOffset=m.serverTime-Date.now();
         this._send({type:'hello',version:VERSION,delta:this.compact&&Array.isArray(m.features)&&m.features.includes('delta1')?1:0});const token=this.token;
         resumeAwait=!!token;
@@ -301,13 +312,15 @@ export class DuelNetwork extends EventTarget {
   input(frame){
     if(!this.isOpen||this.status!=='connected'||this.ignoreRoom||this.room?.status!=='playing'||this.ws.bufferedAmount>131072)return null;
     let wireFrame=frame;
-    if(!this.supportsInventory4&&object(frame)){
-      // Legacy protocol-v1 servers did not allow this additional key or slot. Keep
-      // ordinary movement working; an explicit newer-item action is not faked.
-      const press=frame.grenade===true;
-      if((frame.slot===4||press&&!this.legacyActionHeld)&&now()-this.legacyWarnAt>=1000){this.legacyWarnAt=now();this._emit({type:'error',code:'version_mismatch'});}
-      this.legacyActionHeld=press;
-      wireFrame={...frame};delete wireFrame.grenade;if(wireFrame.slot===4)wireFrame.slot=0;
+    if(object(frame)&&(!this.supportsInventory4||!this.supportsGrenadeSelection)){
+      // Older v1 endpoints do not know the new keys; preserve ordinary controls
+      // without silently claiming the newer selection action was accepted.
+      const quick=frame.grenade===true,selection=frame.grenadeSelect===true||frame.grenadeConfirm===true||frame.grenadeCancel===true;
+      const unsupported=!this.supportsInventory4&&(frame.slot===4||quick&&!this.legacyActionHeld)||!this.supportsGrenadeSelection&&selection&&!this.legacySelectionHeld;
+      if(unsupported&&now()-this.legacyWarnAt>=1000){this.legacyWarnAt=now();this._emit({type:'error',code:'version_mismatch'});}
+      this.legacyActionHeld=quick;this.legacySelectionHeld=selection;wireFrame={...frame};
+      if(!this.supportsInventory4){delete wireFrame.grenade;if(wireFrame.slot===4)wireFrame.slot=0;}
+      if(!this.supportsGrenadeSelection){delete wireFrame.grenadeSelect;delete wireFrame.grenadeConfirm;delete wireFrame.grenadeCancel;}
     }
     const seq=++this.sequence;if(!this._send({type:'input',seq,matchId:this.room.matchId,round:this.latest?.state?.round,frame:wireFrame}))return null;return seq;
   }
