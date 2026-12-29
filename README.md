@@ -15,11 +15,13 @@ Explore a neon city with friends or challenge one player to a first-person duel.
 
 The hosted demos can take a minute to wake up. [Run locally](#run-locally) · [Инструкция на русском](#по-русски)
 
+[Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Game checks](https://github.com/styraczka-pixel/nizhniy-gorod-multiplayer/actions/workflows/checks.yml) · [Report a bug or suggest a feature](https://github.com/styraczka-pixel/nizhniy-gorod-multiplayer/issues/new/choose)
+
 ## Play with a friend
 
 **Nizhniy Gorod** — Enter different nicknames, select **Играть онлайн** and press **▶ Играть**. Move with **WASD** or the arrow keys. Press **E** or **Space** to interact, hold **E** to mine, and press **M** or **Esc** for the menu. Try mining a block together. Once one player breaks it, both players see the opening.
 
-**SHADOW DUEL** — Use a browser with WebGL 2. Choose **EN** for English. On one computer, select **Create Room** and share the six-digit code privately. On the other, select **Join by Code** and enter it. Both players mark themselves ready. For a solo session, choose **Training**.
+**SHADOW DUEL** — Use a browser with WebGL 2. Choose **EN** for English. In **0.4 beta**, select **Create Room** and **Copy Invite** on the default host. Send the link privately. Your guest opens it, completes graphics setup if needed, checks the prefilled code and selects **Join Room**. If the clipboard is unavailable or you use a custom server, share the six digits and select **Join by Code** on the same server. Both players mark themselves ready. For a solo session, choose **Training**.
 
 ## Run locally
 
@@ -56,7 +58,7 @@ To deploy your own copy on Render, connect your fork under **New → Blueprint**
 
 В «Нижнем городе» введите разные ники, нажмите **Играть онлайн**, затем **▶ Играть**. Ходите с помощью **WASD** или стрелок. Для действия нажмите **E** или **пробел**, для добычи руды удерживайте **E**. Меню открывается по **M** или **Esc**.
 
-Для дуэли откройте SHADOW DUEL на двух компьютерах в браузере с WebGL 2. Один игрок создаёт комнату и передаёт второму шестизначный код. Второй подключается по коду. Оба подтверждают готовность. Для одиночной игры выберите тренировку.
+Для дуэли откройте SHADOW DUEL на двух компьютерах в браузере с WebGL 2. В версии 0.4 на стандартном сервере создайте комнату, нажмите **Копіювати посилання** и отправьте ссылку другу в личном сообщении. После настройки графики код появится в форме входа. Игрок проверяет его и сам подтверждает вход. На другом сервере или без доступа к буферу обмена передайте шесть цифр и подключитесь по коду. Оба подтверждают готовность. Для одиночной игры выберите тренировку.
 
 ### Локальный запуск
 
@@ -81,9 +83,13 @@ To deploy your own copy on Render, connect your fork under **New → Blueprint**
 
 </details>
 
+## Contribute and test
+
+Run `npm test` for eight automated checks covering room links, lobby screens and match simulation. GitHub Actions also checks JavaScript syntax on Node.js 22 and 24. See [CONTRIBUTING.md](CONTRIBUTING.md) for a two-player test plan and [ROADMAP.md](ROADMAP.md) for proposed improvements.
+
 ## Report a bug
 
-[Open an issue](https://github.com/styraczka-pixel/nizhniy-gorod-multiplayer/issues) with the game name, browser version, steps to reproduce and what each player saw. For graphics issues, include the graphics profile. Remove private room codes and chat messages from screenshots.
+[Open an issue](https://github.com/styraczka-pixel/nizhniy-gorod-multiplayer/issues/new/choose) with the game name, browser version, steps to reproduce and what each player saw. For graphics issues, include the graphics profile. Remove private room codes and chat messages from screenshots.
 
 ## License
 
