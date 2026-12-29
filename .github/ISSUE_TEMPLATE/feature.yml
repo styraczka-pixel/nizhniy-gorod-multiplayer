@@ -1,0 +1,34 @@
+name: Suggest a feature
+description: Propose a player-facing improvement or a change to the developer experience.
+title: "[Idea] "
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Nizhniy Gorod
+        - SHADOW DUEL
+        - Shared server
+        - Documentation and tools
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Explain the situation and who would benefit. Please omit private codes and links.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What would a good result look like?
+      description: Give one example that a tester can try. Mention both players if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds or alternatives
+      description: What have you tried so far?
